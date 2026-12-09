@@ -160,6 +160,16 @@ function cloneHamlib(workDir) {
 function buildHamlib(hamlibDir, prefix, minimal) {
   process.chdir(hamlibDir);
 
+  // macOS: without an explicit deployment target, clang targets the build
+  // host's own macOS version, and the prebuild would refuse older systems.
+  // Keep in step with binding.gyp's MACOSX_DEPLOYMENT_TARGET.
+  if (process.platform === 'darwin' && !process.env.MACOSX_DEPLOYMENT_TARGET) {
+    process.env.MACOSX_DEPLOYMENT_TARGET = '14.0';
+  }
+  if (process.platform === 'darwin') {
+    logger.log(`macOS deployment target: ${process.env.MACOSX_DEPLOYMENT_TARGET}`, 'info');
+  }
+
   // Run bootstrap
   logger.startSpinner('Running ./bootstrap...');
   exec('./bootstrap');
