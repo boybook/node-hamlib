@@ -39,6 +39,11 @@ jobs:
 
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
+    # Container jobs otherwise default to sh. Windows steps that need
+    # PowerShell set their own shell.
+    defaults:
+      run:
+        shell: bash
 
     steps:
     - name: Install build tools (Linux container)
