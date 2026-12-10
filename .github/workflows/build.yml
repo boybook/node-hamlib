@@ -11,6 +11,8 @@ jobs:
   build:
     env:
       HAMLIB_VERSION: '4.7.1'
+      # Lowest macOS the prebuilds support. Every shipped Mach-O is checked against it.
+      MACOS_DEPLOYMENT_TARGET: '14.0'
 
     strategy:
       fail-fast: false
@@ -53,6 +55,14 @@ jobs:
       run: |
         brew install autoconf automake libtool dylibbundler
         pip3 install setuptools --break-system-packages || true
+        echo "MACOSX_DEPLOYMENT_TARGET=$MACOS_DEPLOYMENT_TARGET" >> $GITHUB_ENV
+        echo "SDKROOT=$(xcrun --show-sdk-path)" >> $GITHUB_ENV
+
+    # Homebrew's libusb bottle targets the runner's own macOS version; build
+    # one for the deployment target and point Hamlib's configure at it.
+    - name: Build libusb (macOS)
+      if: startsWith(matrix.os, 'macos')
+      run: scripts/macos-build-libusb.sh "$RUNNER_TEMP/macos-deps" >> $GITHUB_ENV
 
     - name: Setup Windows Hamlib
       if: startsWith(matrix.os, 'windows')
@@ -111,7 +121,15 @@ jobs:
 
     - name: Build (Unix)
       if: startsWith(matrix.os, 'windows') == false
-      run: npm run build:all -- --minimal
+      run: |
+        set -o pipefail
+        npm run build:all -- --minimal 2>&1 | tee "$RUNNER_TEMP/native-build.log"
+        # A static archive built for a newer macOS still links, with only a
+        # warning, and the output's minos then understates what it needs.
+        if [ "$RUNNER_OS" = "macOS" ] && grep -E "was built for newer '?macOS'? version" "$RUNNER_TEMP/native-build.log"; then
+          echo "::error::Linked object code built for a macOS newer than $MACOSX_DEPLOYMENT_TARGET"
+          exit 1
+        fi
 
     - name: Run tests
       run: |
@@ -162,6 +180,9 @@ jobs:
         echo ""
         echo "=== Checking for non-system, non-bundled dependencies ==="
         otool -L prebuilds/${{ matrix.target }}/node.napi.node | grep -v "@loader_path\|/usr/lib\|/System\|:" | grep -v "^$" && echo "UNBUNDLED DEPS FOUND!" || echo "All deps are system or bundled"
+        echo ""
+        echo "=== Minimum macOS version and dependency check ==="
+        scripts/check-macos-prebuild.sh prebuilds/${{ matrix.target }} "$MACOSX_DEPLOYMENT_TARGET"
 
     - name: Check prebuild dependencies (Windows)
       if: startsWith(matrix.os, 'windows')

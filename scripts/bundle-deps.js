@@ -298,7 +298,7 @@ class MacOSBundler {
       cmd += ` -s "${searchPath}"`;
     }
 
-    cmd += ' -b';  // Overwrite existing files
+    cmd += ' -b -of';  // -b: bundle dependencies; -of: overwrite files left by an earlier run
 
     logger.startSpinner('Running dylibbundler...');
 
