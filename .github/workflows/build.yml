@@ -54,7 +54,7 @@ jobs:
           build-essential autoconf automake libtool pkg-config patchelf \
           git ca-certificates curl python3 python3-setuptools binutils
         grep PRETTY_NAME /etc/os-release
-        ldd --version | head -1
+        ldd --version | sed -n 1p
 
     - uses: actions/checkout@v4
 
