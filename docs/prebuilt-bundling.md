@@ -93,6 +93,7 @@ CI 集成（简化、可重复）
 
 - macOS 改写依赖会使原签名失效，dylibbundler 会进行 ad-hoc 签名；若集成到 Electron/App，需对最终产物统一签名/公证。
 - Linux 不要尝试捆绑或静态链接 glibc；可考虑 `-static-libstdc++ -static-libgcc` 减少 .so 数量。
+- Linux 预编译在 Debian 12（Bookworm）容器里构建，要求不超过 glibc 2.36、libstdc++ `GLIBCXX_3.4.30`（GCC 12），可在 Debian 12、Ubuntu 23.04 及更新的发行版上运行。CI 用 `scripts/check-linux-prebuild.sh` 检查每个 ELF 文件；不要改回直接在 Ubuntu runner 上构建，否则最低要求会跟着 runner 的 glibc 一起上涨。
 - **所有平台统一采用同级目录方案**，避免嵌套路径导致的 `@loader_path/native/native/` 等问题（详见下方"常见陷阱"）。
 
 ## 常见陷阱与解决方案

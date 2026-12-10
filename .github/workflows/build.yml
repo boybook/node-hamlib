@@ -13,15 +13,23 @@ jobs:
       HAMLIB_VERSION: '4.7.1'
       # Lowest macOS the prebuilds support. Every shipped Mach-O is checked against it.
       MACOS_DEPLOYMENT_TARGET: '14.0'
+      # Highest glibc and libstdc++ symbol versions a Linux prebuild may need:
+      # Debian 12 / Bookworm, where the Linux jobs build.
+      LINUX_MAX_GLIBC: '2.36'
+      LINUX_MAX_GLIBCXX: '3.4.30'
 
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # Linux builds run in Debian 12 / Bookworm, not on the runner's own
+          # Ubuntu, whose newer glibc the prebuilds would otherwise require.
+          - os: ubuntu-24.04
             target: linux-x64
+            container: debian:bookworm
           - os: ubuntu-24.04-arm
             target: linux-arm64
+            container: debian:bookworm
           - os: macos-latest
             target: darwin-arm64
           - os: macos-15-intel
@@ -30,8 +38,19 @@ jobs:
             target: win32-x64
 
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
 
     steps:
+    - name: Install build tools (Linux container)
+      if: startsWith(matrix.os, 'ubuntu')
+      run: |
+        apt-get update
+        apt-get install -y --no-install-recommends \
+          build-essential autoconf automake libtool pkg-config patchelf \
+          git ca-certificates curl python3 python3-setuptools binutils
+        grep PRETTY_NAME /etc/os-release
+        ldd --version | head -1
+
     - uses: actions/checkout@v4
 
     - name: Setup Node.js
@@ -42,13 +61,6 @@ jobs:
 
     - name: Install Python setuptools (for node-gyp)
       run: pip3 install setuptools --break-system-packages || pip3 install setuptools || true
-
-    - name: Install system dependencies (Linux)
-      if: startsWith(matrix.os, 'ubuntu')
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y autoconf automake libtool pkg-config patchelf
-        sudo apt-get install -y libusb-1.0-0 libindi1 || true
 
     - name: Install system dependencies (macOS)
       if: startsWith(matrix.os, 'macos')
@@ -140,6 +152,8 @@ jobs:
     - name: Check prebuild dependencies (Linux)
       if: startsWith(matrix.os, 'ubuntu')
       run: |
+        scripts/check-linux-prebuild.sh prebuilds/${{ matrix.target }} "$LINUX_MAX_GLIBC" "$LINUX_MAX_GLIBCXX"
+        echo ""
         echo "=== Prebuild contents ==="
         ls -la prebuilds/${{ matrix.target }}/
         echo ""
