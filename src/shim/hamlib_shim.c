@@ -13,9 +13,237 @@
 #include <hamlib/rig.h>
 #include <hamlib/rig_state.h>
 #include <hamlib/rotator.h>
+#include <hamlib/port.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+/*
+ * Every SHIM_* constant that mirrors a Hamlib value must equal it. The addon
+ * only sees hamlib_shim.h, so a drifted value would reach Hamlib silently.
+ * Checked against the Hamlib headers this file is compiled with.
+ */
+#define SHIM_MIRROR(shim, hamlib) \
+    _Static_assert((shim) == (hamlib), #shim " must equal " #hamlib)
+
+SHIM_MIRROR(SHIM_HAMLIB_FILPATHLEN, HAMLIB_FILPATHLEN);
+SHIM_MIRROR(SHIM_RIG_ANT_CURR, RIG_ANT_CURR);
+SHIM_MIRROR(SHIM_RIG_DCD_CM108, RIG_DCD_CM108);
+SHIM_MIRROR(SHIM_RIG_DCD_GPIO, RIG_DCD_GPIO);
+SHIM_MIRROR(SHIM_RIG_DCD_GPION, RIG_DCD_GPION);
+SHIM_MIRROR(SHIM_RIG_DCD_NONE, RIG_DCD_NONE);
+SHIM_MIRROR(SHIM_RIG_DCD_OFF, RIG_DCD_OFF);
+SHIM_MIRROR(SHIM_RIG_DCD_ON, RIG_DCD_ON);
+SHIM_MIRROR(SHIM_RIG_DCD_PARALLEL, RIG_DCD_PARALLEL);
+SHIM_MIRROR(SHIM_RIG_DCD_RIG, RIG_DCD_RIG);
+SHIM_MIRROR(SHIM_RIG_DCD_SERIAL_CAR, RIG_DCD_SERIAL_CAR);
+SHIM_MIRROR(SHIM_RIG_DCD_SERIAL_CTS, RIG_DCD_SERIAL_CTS);
+SHIM_MIRROR(SHIM_RIG_DCD_SERIAL_DSR, RIG_DCD_SERIAL_DSR);
+SHIM_MIRROR(SHIM_RIG_EINVAL, -RIG_EINVAL);
+SHIM_MIRROR(SHIM_RIG_EIO, -RIG_EIO);
+SHIM_MIRROR(SHIM_RIG_ENAVAIL, -RIG_ENAVAIL);
+SHIM_MIRROR(SHIM_RIG_ENIMPL, -RIG_ENIMPL);
+SHIM_MIRROR(SHIM_RIG_EPROTO, -RIG_EPROTO);
+SHIM_MIRROR(SHIM_RIG_ERJCTED, -RIG_ERJCTED);
+SHIM_MIRROR(SHIM_RIG_ETIMEOUT, -RIG_ETIMEOUT);
+SHIM_MIRROR(SHIM_RIG_FUNC_ABM, RIG_FUNC_ABM);
+SHIM_MIRROR(SHIM_RIG_FUNC_AFC, RIG_FUNC_AFC);
+SHIM_MIRROR(SHIM_RIG_FUNC_AIP, RIG_FUNC_AIP);
+SHIM_MIRROR(SHIM_RIG_FUNC_ANF, RIG_FUNC_ANF);
+SHIM_MIRROR(SHIM_RIG_FUNC_APF, RIG_FUNC_APF);
+SHIM_MIRROR(SHIM_RIG_FUNC_ARO, RIG_FUNC_ARO);
+SHIM_MIRROR(SHIM_RIG_FUNC_BC, RIG_FUNC_BC);
+SHIM_MIRROR(SHIM_RIG_FUNC_COMP, RIG_FUNC_COMP);
+SHIM_MIRROR(SHIM_RIG_FUNC_CSQL, RIG_FUNC_CSQL);
+SHIM_MIRROR(SHIM_RIG_FUNC_FAGC, RIG_FUNC_FAGC);
+SHIM_MIRROR(SHIM_RIG_FUNC_FBKIN, RIG_FUNC_FBKIN);
+SHIM_MIRROR(SHIM_RIG_FUNC_LOCK, RIG_FUNC_LOCK);
+SHIM_MIRROR(SHIM_RIG_FUNC_MBC, RIG_FUNC_MBC);
+SHIM_MIRROR(SHIM_RIG_FUNC_MN, RIG_FUNC_MN);
+SHIM_MIRROR(SHIM_RIG_FUNC_MON, RIG_FUNC_MON);
+SHIM_MIRROR(SHIM_RIG_FUNC_MUTE, RIG_FUNC_MUTE);
+SHIM_MIRROR(SHIM_RIG_FUNC_NB, RIG_FUNC_NB);
+SHIM_MIRROR(SHIM_RIG_FUNC_NR, RIG_FUNC_NR);
+SHIM_MIRROR(SHIM_RIG_FUNC_OVF_STATUS, RIG_FUNC_OVF_STATUS);
+SHIM_MIRROR(SHIM_RIG_FUNC_RESUME, RIG_FUNC_RESUME);
+SHIM_MIRROR(SHIM_RIG_FUNC_REV, RIG_FUNC_REV);
+SHIM_MIRROR(SHIM_RIG_FUNC_RF, RIG_FUNC_RF);
+SHIM_MIRROR(SHIM_RIG_FUNC_RIT, RIG_FUNC_RIT);
+SHIM_MIRROR(SHIM_RIG_FUNC_SATMODE, RIG_FUNC_SATMODE);
+SHIM_MIRROR(SHIM_RIG_FUNC_SBKIN, RIG_FUNC_SBKIN);
+SHIM_MIRROR(SHIM_RIG_FUNC_SCOPE, RIG_FUNC_SCOPE);
+SHIM_MIRROR(SHIM_RIG_FUNC_SEND_MORSE, RIG_FUNC_SEND_MORSE);
+SHIM_MIRROR(SHIM_RIG_FUNC_SEND_VOICE_MEM, RIG_FUNC_SEND_VOICE_MEM);
+SHIM_MIRROR(SHIM_RIG_FUNC_SPECTRUM, RIG_FUNC_SPECTRUM);
+SHIM_MIRROR(SHIM_RIG_FUNC_SPECTRUM_HOLD, RIG_FUNC_SPECTRUM_HOLD);
+SHIM_MIRROR(SHIM_RIG_FUNC_SQL, RIG_FUNC_SQL);
+SHIM_MIRROR(SHIM_RIG_FUNC_TBURST, RIG_FUNC_TBURST);
+SHIM_MIRROR(SHIM_RIG_FUNC_TONE, RIG_FUNC_TONE);
+SHIM_MIRROR(SHIM_RIG_FUNC_TRANSCEIVE, RIG_FUNC_TRANSCEIVE);
+SHIM_MIRROR(SHIM_RIG_FUNC_TSQL, RIG_FUNC_TSQL);
+SHIM_MIRROR(SHIM_RIG_FUNC_TUNER, RIG_FUNC_TUNER);
+SHIM_MIRROR(SHIM_RIG_FUNC_VOX, RIG_FUNC_VOX);
+SHIM_MIRROR(SHIM_RIG_FUNC_VSC, RIG_FUNC_VSC);
+SHIM_MIRROR(SHIM_RIG_FUNC_XIT, RIG_FUNC_XIT);
+SHIM_MIRROR(SHIM_RIG_HANDSHAKE_HARDWARE, RIG_HANDSHAKE_HARDWARE);
+SHIM_MIRROR(SHIM_RIG_HANDSHAKE_NONE, RIG_HANDSHAKE_NONE);
+SHIM_MIRROR(SHIM_RIG_HANDSHAKE_XONXOFF, RIG_HANDSHAKE_XONXOFF);
+SHIM_MIRROR(SHIM_RIG_LEVEL_AF, RIG_LEVEL_AF);
+SHIM_MIRROR(SHIM_RIG_LEVEL_AGC, RIG_LEVEL_AGC);
+SHIM_MIRROR(SHIM_RIG_LEVEL_ALC, RIG_LEVEL_ALC);
+SHIM_MIRROR(SHIM_RIG_LEVEL_ANTIVOX, RIG_LEVEL_ANTIVOX);
+SHIM_MIRROR(SHIM_RIG_LEVEL_APF, RIG_LEVEL_APF);
+SHIM_MIRROR(SHIM_RIG_LEVEL_ATT, RIG_LEVEL_ATT);
+SHIM_MIRROR(SHIM_RIG_LEVEL_BALANCE, RIG_LEVEL_BALANCE);
+SHIM_MIRROR(SHIM_RIG_LEVEL_BKIN_DLYMS, RIG_LEVEL_BKIN_DLYMS);
+SHIM_MIRROR(SHIM_RIG_LEVEL_BKINDL, RIG_LEVEL_BKINDL);
+SHIM_MIRROR(SHIM_RIG_LEVEL_COMP, RIG_LEVEL_COMP);
+SHIM_MIRROR(SHIM_RIG_LEVEL_COMP_METER, RIG_LEVEL_COMP_METER);
+SHIM_MIRROR(SHIM_RIG_LEVEL_CWPITCH, RIG_LEVEL_CWPITCH);
+SHIM_MIRROR(SHIM_RIG_LEVEL_ID_METER, RIG_LEVEL_ID_METER);
+SHIM_MIRROR(SHIM_RIG_LEVEL_IF, RIG_LEVEL_IF);
+SHIM_MIRROR(SHIM_RIG_LEVEL_KEYSPD, RIG_LEVEL_KEYSPD);
+SHIM_MIRROR(SHIM_RIG_LEVEL_METER, RIG_LEVEL_METER);
+SHIM_MIRROR(SHIM_RIG_LEVEL_MICGAIN, RIG_LEVEL_MICGAIN);
+SHIM_MIRROR(SHIM_RIG_LEVEL_MONITOR_GAIN, RIG_LEVEL_MONITOR_GAIN);
+SHIM_MIRROR(SHIM_RIG_LEVEL_NB, RIG_LEVEL_NB);
+SHIM_MIRROR(SHIM_RIG_LEVEL_NOTCHF, RIG_LEVEL_NOTCHF);
+SHIM_MIRROR(SHIM_RIG_LEVEL_NOTCHF_RAW, RIG_LEVEL_NOTCHF_RAW);
+SHIM_MIRROR(SHIM_RIG_LEVEL_NR, RIG_LEVEL_NR);
+SHIM_MIRROR(SHIM_RIG_LEVEL_PBT_IN, RIG_LEVEL_PBT_IN);
+SHIM_MIRROR(SHIM_RIG_LEVEL_PBT_OUT, RIG_LEVEL_PBT_OUT);
+SHIM_MIRROR(SHIM_RIG_LEVEL_PREAMP, RIG_LEVEL_PREAMP);
+SHIM_MIRROR(SHIM_RIG_LEVEL_RAWSTR, RIG_LEVEL_RAWSTR);
+SHIM_MIRROR(SHIM_RIG_LEVEL_RF, RIG_LEVEL_RF);
+SHIM_MIRROR(SHIM_RIG_LEVEL_RFPOWER, RIG_LEVEL_RFPOWER);
+SHIM_MIRROR(SHIM_RIG_LEVEL_RFPOWER_METER, RIG_LEVEL_RFPOWER_METER);
+SHIM_MIRROR(SHIM_RIG_LEVEL_RFPOWER_METER_WATTS, RIG_LEVEL_RFPOWER_METER_WATTS);
+SHIM_MIRROR(SHIM_RIG_LEVEL_SLOPE_HIGH, RIG_LEVEL_SLOPE_HIGH);
+SHIM_MIRROR(SHIM_RIG_LEVEL_SLOPE_LOW, RIG_LEVEL_SLOPE_LOW);
+SHIM_MIRROR(SHIM_RIG_LEVEL_SPECTRUM_ATT, RIG_LEVEL_SPECTRUM_ATT);
+SHIM_MIRROR(SHIM_RIG_LEVEL_SPECTRUM_AVG, RIG_LEVEL_SPECTRUM_AVG);
+SHIM_MIRROR(SHIM_RIG_LEVEL_SPECTRUM_EDGE_HIGH, RIG_LEVEL_SPECTRUM_EDGE_HIGH);
+SHIM_MIRROR(SHIM_RIG_LEVEL_SPECTRUM_EDGE_LOW, RIG_LEVEL_SPECTRUM_EDGE_LOW);
+SHIM_MIRROR(SHIM_RIG_LEVEL_SPECTRUM_MODE, RIG_LEVEL_SPECTRUM_MODE);
+SHIM_MIRROR(SHIM_RIG_LEVEL_SPECTRUM_REF, RIG_LEVEL_SPECTRUM_REF);
+SHIM_MIRROR(SHIM_RIG_LEVEL_SPECTRUM_SPAN, RIG_LEVEL_SPECTRUM_SPAN);
+SHIM_MIRROR(SHIM_RIG_LEVEL_SPECTRUM_SPEED, RIG_LEVEL_SPECTRUM_SPEED);
+SHIM_MIRROR(SHIM_RIG_LEVEL_SQL, RIG_LEVEL_SQL);
+SHIM_MIRROR(SHIM_RIG_LEVEL_STRENGTH, RIG_LEVEL_STRENGTH);
+SHIM_MIRROR(SHIM_RIG_LEVEL_SWR, RIG_LEVEL_SWR);
+SHIM_MIRROR(SHIM_RIG_LEVEL_TEMP_METER, RIG_LEVEL_TEMP_METER);
+SHIM_MIRROR(SHIM_RIG_LEVEL_VD_METER, RIG_LEVEL_VD_METER);
+SHIM_MIRROR(SHIM_RIG_LEVEL_VOXDELAY, RIG_LEVEL_VOXDELAY);
+SHIM_MIRROR(SHIM_RIG_LEVEL_VOXGAIN, RIG_LEVEL_VOXGAIN);
+SHIM_MIRROR(SHIM_RIG_MODE_NONE, RIG_MODE_NONE);
+SHIM_MIRROR(SHIM_RIG_OK, RIG_OK);
+SHIM_MIRROR(SHIM_RIG_OP_BAND_DOWN, RIG_OP_BAND_DOWN);
+SHIM_MIRROR(SHIM_RIG_OP_BAND_UP, RIG_OP_BAND_UP);
+SHIM_MIRROR(SHIM_RIG_OP_CPY, RIG_OP_CPY);
+SHIM_MIRROR(SHIM_RIG_OP_DOWN, RIG_OP_DOWN);
+SHIM_MIRROR(SHIM_RIG_OP_FROM_VFO, RIG_OP_FROM_VFO);
+SHIM_MIRROR(SHIM_RIG_OP_LEFT, RIG_OP_LEFT);
+SHIM_MIRROR(SHIM_RIG_OP_MCL, RIG_OP_MCL);
+SHIM_MIRROR(SHIM_RIG_OP_RIGHT, RIG_OP_RIGHT);
+SHIM_MIRROR(SHIM_RIG_OP_TO_VFO, RIG_OP_TO_VFO);
+SHIM_MIRROR(SHIM_RIG_OP_TOGGLE, RIG_OP_TOGGLE);
+SHIM_MIRROR(SHIM_RIG_OP_TUNE, RIG_OP_TUNE);
+SHIM_MIRROR(SHIM_RIG_OP_UP, RIG_OP_UP);
+SHIM_MIRROR(SHIM_RIG_OP_XCHG, RIG_OP_XCHG);
+SHIM_MIRROR(SHIM_RIG_PARITY_EVEN, RIG_PARITY_EVEN);
+SHIM_MIRROR(SHIM_RIG_PARITY_NONE, RIG_PARITY_NONE);
+SHIM_MIRROR(SHIM_RIG_PARITY_ODD, RIG_PARITY_ODD);
+SHIM_MIRROR(SHIM_RIG_PARM_ANN, RIG_PARM_ANN);
+SHIM_MIRROR(SHIM_RIG_PARM_APO, RIG_PARM_APO);
+SHIM_MIRROR(SHIM_RIG_PARM_BACKLIGHT, RIG_PARM_BACKLIGHT);
+SHIM_MIRROR(SHIM_RIG_PARM_BAT, RIG_PARM_BAT);
+SHIM_MIRROR(SHIM_RIG_PARM_BEEP, RIG_PARM_BEEP);
+SHIM_MIRROR(SHIM_RIG_PARM_KEYLIGHT, RIG_PARM_KEYLIGHT);
+SHIM_MIRROR(SHIM_RIG_PARM_SCREENSAVER, RIG_PARM_SCREENSAVER);
+SHIM_MIRROR(SHIM_RIG_PARM_TIME, RIG_PARM_TIME);
+SHIM_MIRROR(SHIM_RIG_PASSBAND_NOCHANGE, RIG_PASSBAND_NOCHANGE);
+SHIM_MIRROR(SHIM_RIG_PASSBAND_NORMAL, RIG_PASSBAND_NORMAL);
+SHIM_MIRROR(SHIM_RIG_PORT_NETWORK, RIG_PORT_NETWORK);
+SHIM_MIRROR(SHIM_RIG_PORT_NONE, RIG_PORT_NONE);
+SHIM_MIRROR(SHIM_RIG_PORT_SERIAL, RIG_PORT_SERIAL);
+SHIM_MIRROR(SHIM_RIG_POWER_UNKNOWN, RIG_POWER_UNKNOWN);
+SHIM_MIRROR(SHIM_RIG_PTT_CM108, RIG_PTT_CM108);
+SHIM_MIRROR(SHIM_RIG_PTT_GPIO, RIG_PTT_GPIO);
+SHIM_MIRROR(SHIM_RIG_PTT_GPION, RIG_PTT_GPION);
+SHIM_MIRROR(SHIM_RIG_PTT_NONE, RIG_PTT_NONE);
+SHIM_MIRROR(SHIM_RIG_PTT_OFF, RIG_PTT_OFF);
+SHIM_MIRROR(SHIM_RIG_PTT_ON, RIG_PTT_ON);
+SHIM_MIRROR(SHIM_RIG_PTT_PARALLEL, RIG_PTT_PARALLEL);
+SHIM_MIRROR(SHIM_RIG_PTT_RIG_MICDATA, RIG_PTT_RIG_MICDATA);
+SHIM_MIRROR(SHIM_RIG_PTT_RIG, RIG_PTT_RIG);
+SHIM_MIRROR(SHIM_RIG_PTT_SERIAL_DTR, RIG_PTT_SERIAL_DTR);
+SHIM_MIRROR(SHIM_RIG_PTT_SERIAL_RTS, RIG_PTT_SERIAL_RTS);
+SHIM_MIRROR(SHIM_RIG_RESET_MASTER, RIG_RESET_MASTER);
+SHIM_MIRROR(SHIM_RIG_RESET_MCALL, RIG_RESET_MCALL);
+SHIM_MIRROR(SHIM_RIG_RESET_NONE, RIG_RESET_NONE);
+SHIM_MIRROR(SHIM_RIG_RESET_SOFT, RIG_RESET_SOFT);
+SHIM_MIRROR(SHIM_RIG_RESET_VFO, RIG_RESET_VFO);
+SHIM_MIRROR(SHIM_RIG_RPT_SHIFT_MINUS, RIG_RPT_SHIFT_MINUS);
+SHIM_MIRROR(SHIM_RIG_RPT_SHIFT_NONE, RIG_RPT_SHIFT_NONE);
+SHIM_MIRROR(SHIM_RIG_RPT_SHIFT_PLUS, RIG_RPT_SHIFT_PLUS);
+SHIM_MIRROR(SHIM_RIG_SCAN_DELTA, RIG_SCAN_DELTA);
+SHIM_MIRROR(SHIM_RIG_SCAN_MEM, RIG_SCAN_MEM);
+SHIM_MIRROR(SHIM_RIG_SCAN_PRIO, RIG_SCAN_PRIO);
+SHIM_MIRROR(SHIM_RIG_SCAN_PROG, RIG_SCAN_PROG);
+SHIM_MIRROR(SHIM_RIG_SCAN_STOP, RIG_SCAN_STOP);
+SHIM_MIRROR(SHIM_RIG_SCAN_VFO, RIG_SCAN_VFO);
+SHIM_MIRROR(SHIM_RIG_SIGNAL_OFF, RIG_SIGNAL_OFF);
+SHIM_MIRROR(SHIM_RIG_SIGNAL_ON, RIG_SIGNAL_ON);
+SHIM_MIRROR(SHIM_RIG_SIGNAL_UNSET, RIG_SIGNAL_UNSET);
+SHIM_MIRROR(SHIM_RIG_SPLIT_OFF, RIG_SPLIT_OFF);
+SHIM_MIRROR(SHIM_RIG_SPLIT_ON, RIG_SPLIT_ON);
+SHIM_MIRROR(SHIM_RIG_TRN_POLL, RIG_TRN_POLL);
+SHIM_MIRROR(SHIM_RIG_TYPE_MASK, RIG_TYPE_MASK);
+SHIM_MIRROR(SHIM_RIG_VFO_A, RIG_VFO_A);
+SHIM_MIRROR(SHIM_RIG_VFO_B, RIG_VFO_B);
+SHIM_MIRROR(SHIM_RIG_VFO_CURR, RIG_VFO_CURR);
+SHIM_MIRROR(SHIM_RIG_VFO_MEM, RIG_VFO_MEM);
+SHIM_MIRROR(SHIM_RIG_VFO_NONE, RIG_VFO_NONE);
+SHIM_MIRROR(SHIM_ROT_LEVEL_SPEED, ROT_LEVEL_SPEED);
+SHIM_MIRROR(SHIM_ROT_MOVE_CCW, ROT_MOVE_CCW);
+SHIM_MIRROR(SHIM_ROT_MOVE_CW, ROT_MOVE_CW);
+SHIM_MIRROR(SHIM_ROT_MOVE_DOWN, ROT_MOVE_DOWN);
+SHIM_MIRROR(SHIM_ROT_MOVE_DOWN_CCW, ROT_MOVE_DOWN_CCW);
+SHIM_MIRROR(SHIM_ROT_MOVE_DOWN_CW, ROT_MOVE_DOWN_CW);
+SHIM_MIRROR(SHIM_ROT_MOVE_DOWN_LEFT, ROT_MOVE_DOWN_LEFT);
+SHIM_MIRROR(SHIM_ROT_MOVE_DOWN_RIGHT, ROT_MOVE_DOWN_RIGHT);
+SHIM_MIRROR(SHIM_ROT_MOVE_LEFT, ROT_MOVE_LEFT);
+SHIM_MIRROR(SHIM_ROT_MOVE_RIGHT, ROT_MOVE_RIGHT);
+SHIM_MIRROR(SHIM_ROT_MOVE_UP, ROT_MOVE_UP);
+SHIM_MIRROR(SHIM_ROT_MOVE_UP_CCW, ROT_MOVE_UP_CCW);
+SHIM_MIRROR(SHIM_ROT_MOVE_UP_CW, ROT_MOVE_UP_CW);
+SHIM_MIRROR(SHIM_ROT_MOVE_UP_LEFT, ROT_MOVE_UP_LEFT);
+SHIM_MIRROR(SHIM_ROT_MOVE_UP_RIGHT, ROT_MOVE_UP_RIGHT);
+SHIM_MIRROR(SHIM_ROT_RESET_ALL, ROT_RESET_ALL);
+SHIM_MIRROR(SHIM_ROT_SPEED_NOCHANGE, ROT_SPEED_NOCHANGE);
+SHIM_MIRROR(SHIM_ROT_STATUS_BUSY, ROT_STATUS_BUSY);
+SHIM_MIRROR(SHIM_ROT_STATUS_LIMIT_DOWN, ROT_STATUS_LIMIT_DOWN);
+SHIM_MIRROR(SHIM_ROT_STATUS_LIMIT_LEFT, ROT_STATUS_LIMIT_LEFT);
+SHIM_MIRROR(SHIM_ROT_STATUS_LIMIT_RIGHT, ROT_STATUS_LIMIT_RIGHT);
+SHIM_MIRROR(SHIM_ROT_STATUS_LIMIT_UP, ROT_STATUS_LIMIT_UP);
+SHIM_MIRROR(SHIM_ROT_STATUS_MOVING, ROT_STATUS_MOVING);
+SHIM_MIRROR(SHIM_ROT_STATUS_MOVING_AZ, ROT_STATUS_MOVING_AZ);
+SHIM_MIRROR(SHIM_ROT_STATUS_MOVING_DOWN, ROT_STATUS_MOVING_DOWN);
+SHIM_MIRROR(SHIM_ROT_STATUS_MOVING_EL, ROT_STATUS_MOVING_EL);
+SHIM_MIRROR(SHIM_ROT_STATUS_MOVING_LEFT, ROT_STATUS_MOVING_LEFT);
+SHIM_MIRROR(SHIM_ROT_STATUS_MOVING_RIGHT, ROT_STATUS_MOVING_RIGHT);
+SHIM_MIRROR(SHIM_ROT_STATUS_MOVING_UP, ROT_STATUS_MOVING_UP);
+SHIM_MIRROR(SHIM_ROT_STATUS_NONE, ROT_STATUS_NONE);
+SHIM_MIRROR(SHIM_ROT_STATUS_OVERLAP_DOWN, ROT_STATUS_OVERLAP_DOWN);
+SHIM_MIRROR(SHIM_ROT_STATUS_OVERLAP_LEFT, ROT_STATUS_OVERLAP_LEFT);
+SHIM_MIRROR(SHIM_ROT_STATUS_OVERLAP_RIGHT, ROT_STATUS_OVERLAP_RIGHT);
+SHIM_MIRROR(SHIM_ROT_STATUS_OVERLAP_UP, ROT_STATUS_OVERLAP_UP);
+SHIM_MIRROR(SHIM_ROT_TYPE_AZEL, ROT_TYPE_AZEL);
+SHIM_MIRROR(SHIM_ROT_TYPE_AZIMUTH, ROT_TYPE_AZIMUTH);
+SHIM_MIRROR(SHIM_ROT_TYPE_ELEVATION, ROT_TYPE_ELEVATION);
+SHIM_MIRROR(SHIM_ROT_TYPE_OTHER, ROT_TYPE_OTHER);
+
+#undef SHIM_MIRROR
 
 static int shim_setting_to_index(setting_t setting) {
     int index = 0;
@@ -436,167 +664,167 @@ SHIM_API const char* shim_rot_type_str(int rot_type) {
 
 SHIM_API void shim_rig_set_port_path(hamlib_shim_handle_t h, const char* path) {
     RIG* rig = (RIG*)h;
-    strncpy(rig->state.rigport.pathname, path, HAMLIB_FILPATHLEN - 1);
-    rig->state.rigport.pathname[HAMLIB_FILPATHLEN - 1] = '\0';
+    strncpy(HAMLIB_RIGPORT(rig)->pathname, path, HAMLIB_FILPATHLEN - 1);
+    HAMLIB_RIGPORT(rig)->pathname[HAMLIB_FILPATHLEN - 1] = '\0';
 }
 
 SHIM_API void shim_rig_set_port_type(hamlib_shim_handle_t h, int type) {
     RIG* rig = (RIG*)h;
-    rig->state.rigport.type.rig = (enum rig_port_e)type;
+    HAMLIB_RIGPORT(rig)->type.rig = (enum rig_port_e)type;
 }
 
 SHIM_API void shim_rot_set_port_path(hamlib_shim_handle_t h, const char* path) {
     ROT* rot = (ROT*)h;
-    strncpy(rot->state.rotport.pathname, path, HAMLIB_FILPATHLEN - 1);
-    rot->state.rotport.pathname[HAMLIB_FILPATHLEN - 1] = '\0';
+    strncpy(HAMLIB_ROTPORT(rot)->pathname, path, HAMLIB_FILPATHLEN - 1);
+    HAMLIB_ROTPORT(rot)->pathname[HAMLIB_FILPATHLEN - 1] = '\0';
 }
 
 SHIM_API void shim_rot_set_port_type(hamlib_shim_handle_t h, int type) {
     ROT* rot = (ROT*)h;
-    rot->state.rotport.type.rig = (enum rig_port_e)type;
+    HAMLIB_ROTPORT(rot)->type.rig = (enum rig_port_e)type;
 }
 
 /* Serial config */
 SHIM_API void shim_rig_set_serial_rate(hamlib_shim_handle_t h, int rate) {
     RIG* rig = (RIG*)h;
-    rig->state.rigport.parm.serial.rate = rate;
+    HAMLIB_RIGPORT(rig)->parm.serial.rate = rate;
 }
 
 SHIM_API int shim_rig_get_serial_rate(hamlib_shim_handle_t h) {
     RIG* rig = (RIG*)h;
-    return rig->state.rigport.parm.serial.rate;
+    return HAMLIB_RIGPORT(rig)->parm.serial.rate;
 }
 
 SHIM_API void shim_rig_set_serial_data_bits(hamlib_shim_handle_t h, int bits) {
     RIG* rig = (RIG*)h;
-    rig->state.rigport.parm.serial.data_bits = bits;
+    HAMLIB_RIGPORT(rig)->parm.serial.data_bits = bits;
 }
 
 SHIM_API int shim_rig_get_serial_data_bits(hamlib_shim_handle_t h) {
     RIG* rig = (RIG*)h;
-    return rig->state.rigport.parm.serial.data_bits;
+    return HAMLIB_RIGPORT(rig)->parm.serial.data_bits;
 }
 
 SHIM_API void shim_rig_set_serial_stop_bits(hamlib_shim_handle_t h, int bits) {
     RIG* rig = (RIG*)h;
-    rig->state.rigport.parm.serial.stop_bits = bits;
+    HAMLIB_RIGPORT(rig)->parm.serial.stop_bits = bits;
 }
 
 SHIM_API int shim_rig_get_serial_stop_bits(hamlib_shim_handle_t h) {
     RIG* rig = (RIG*)h;
-    return rig->state.rigport.parm.serial.stop_bits;
+    return HAMLIB_RIGPORT(rig)->parm.serial.stop_bits;
 }
 
 SHIM_API void shim_rig_set_serial_parity(hamlib_shim_handle_t h, int parity) {
     RIG* rig = (RIG*)h;
-    rig->state.rigport.parm.serial.parity = (enum serial_parity_e)parity;
+    HAMLIB_RIGPORT(rig)->parm.serial.parity = (enum serial_parity_e)parity;
 }
 
 SHIM_API int shim_rig_get_serial_parity(hamlib_shim_handle_t h) {
     RIG* rig = (RIG*)h;
-    return (int)rig->state.rigport.parm.serial.parity;
+    return (int)HAMLIB_RIGPORT(rig)->parm.serial.parity;
 }
 
 SHIM_API void shim_rig_set_serial_handshake(hamlib_shim_handle_t h, int handshake) {
     RIG* rig = (RIG*)h;
-    rig->state.rigport.parm.serial.handshake = (enum serial_handshake_e)handshake;
+    HAMLIB_RIGPORT(rig)->parm.serial.handshake = (enum serial_handshake_e)handshake;
 }
 
 SHIM_API int shim_rig_get_serial_handshake(hamlib_shim_handle_t h) {
     RIG* rig = (RIG*)h;
-    return (int)rig->state.rigport.parm.serial.handshake;
+    return (int)HAMLIB_RIGPORT(rig)->parm.serial.handshake;
 }
 
 SHIM_API void shim_rig_set_serial_rts_state(hamlib_shim_handle_t h, int state) {
     RIG* rig = (RIG*)h;
-    rig->state.rigport.parm.serial.rts_state = (enum serial_control_state_e)state;
+    HAMLIB_RIGPORT(rig)->parm.serial.rts_state = (enum serial_control_state_e)state;
 }
 
 SHIM_API int shim_rig_get_serial_rts_state(hamlib_shim_handle_t h) {
     RIG* rig = (RIG*)h;
-    return (int)rig->state.rigport.parm.serial.rts_state;
+    return (int)HAMLIB_RIGPORT(rig)->parm.serial.rts_state;
 }
 
 SHIM_API void shim_rig_set_serial_dtr_state(hamlib_shim_handle_t h, int state) {
     RIG* rig = (RIG*)h;
-    rig->state.rigport.parm.serial.dtr_state = (enum serial_control_state_e)state;
+    HAMLIB_RIGPORT(rig)->parm.serial.dtr_state = (enum serial_control_state_e)state;
 }
 
 SHIM_API int shim_rig_get_serial_dtr_state(hamlib_shim_handle_t h) {
     RIG* rig = (RIG*)h;
-    return (int)rig->state.rigport.parm.serial.dtr_state;
+    return (int)HAMLIB_RIGPORT(rig)->parm.serial.dtr_state;
 }
 
 /* Port timing */
 SHIM_API void shim_rig_set_port_timeout(hamlib_shim_handle_t h, int ms) {
     RIG* rig = (RIG*)h;
-    rig->state.rigport.timeout = ms;
+    HAMLIB_RIGPORT(rig)->timeout = ms;
 }
 
 SHIM_API int shim_rig_get_port_timeout(hamlib_shim_handle_t h) {
     RIG* rig = (RIG*)h;
-    return rig->state.rigport.timeout;
+    return HAMLIB_RIGPORT(rig)->timeout;
 }
 
 SHIM_API void shim_rig_set_port_retry(hamlib_shim_handle_t h, int count) {
     RIG* rig = (RIG*)h;
-    rig->state.rigport.retry = (short)count;
+    HAMLIB_RIGPORT(rig)->retry = (short)count;
 }
 
 SHIM_API int shim_rig_get_port_retry(hamlib_shim_handle_t h) {
     RIG* rig = (RIG*)h;
-    return (int)rig->state.rigport.retry;
+    return (int)HAMLIB_RIGPORT(rig)->retry;
 }
 
 SHIM_API void shim_rig_set_port_write_delay(hamlib_shim_handle_t h, int ms) {
     RIG* rig = (RIG*)h;
-    rig->state.rigport.write_delay = ms;
+    HAMLIB_RIGPORT(rig)->write_delay = ms;
 }
 
 SHIM_API int shim_rig_get_port_write_delay(hamlib_shim_handle_t h) {
     RIG* rig = (RIG*)h;
-    return rig->state.rigport.write_delay;
+    return HAMLIB_RIGPORT(rig)->write_delay;
 }
 
 SHIM_API void shim_rig_set_port_post_write_delay(hamlib_shim_handle_t h, int ms) {
     RIG* rig = (RIG*)h;
-    rig->state.rigport.post_write_delay = ms;
+    HAMLIB_RIGPORT(rig)->post_write_delay = ms;
 }
 
 SHIM_API int shim_rig_get_port_post_write_delay(hamlib_shim_handle_t h) {
     RIG* rig = (RIG*)h;
-    return rig->state.rigport.post_write_delay;
+    return HAMLIB_RIGPORT(rig)->post_write_delay;
 }
 
 SHIM_API void shim_rig_set_port_flushx(hamlib_shim_handle_t h, int enable) {
     RIG* rig = (RIG*)h;
-    rig->state.rigport.flushx = enable;
+    HAMLIB_RIGPORT(rig)->flushx = enable;
 }
 
 SHIM_API int shim_rig_get_port_flushx(hamlib_shim_handle_t h) {
     RIG* rig = (RIG*)h;
-    return rig->state.rigport.flushx;
+    return HAMLIB_RIGPORT(rig)->flushx;
 }
 
 /* PTT/DCD port type */
 SHIM_API void shim_rig_set_ptt_type(hamlib_shim_handle_t h, int type) {
     RIG* rig = (RIG*)h;
-    rig->state.pttport.type.ptt = (ptt_type_t)type;
+    HAMLIB_PTTPORT(rig)->type.ptt = (ptt_type_t)type;
 }
 
 SHIM_API int shim_rig_get_ptt_type(hamlib_shim_handle_t h) {
     RIG* rig = (RIG*)h;
-    return (int)rig->state.pttport.type.ptt;
+    return (int)HAMLIB_PTTPORT(rig)->type.ptt;
 }
 
 SHIM_API void shim_rig_set_dcd_type(hamlib_shim_handle_t h, int type) {
     RIG* rig = (RIG*)h;
-    rig->state.dcdport.type.dcd = (dcd_type_t)type;
+    HAMLIB_DCDPORT(rig)->type.dcd = (dcd_type_t)type;
 }
 
 SHIM_API int shim_rig_get_dcd_type(hamlib_shim_handle_t h) {
     RIG* rig = (RIG*)h;
-    return (int)rig->state.dcdport.type.dcd;
+    return (int)HAMLIB_DCDPORT(rig)->type.dcd;
 }
 
 /* ===== Frequency control ===== */
@@ -1101,7 +1329,7 @@ SHIM_API int shim_rig_get_memory_range_count(hamlib_shim_handle_t h) {
     RIG* rig = (RIG*)h;
     int count = 0;
     if (!rig) return -RIG_EINVAL;
-    while (count < HAMLIB_CHANLSTSIZ && !RIG_IS_CHAN_END(rig->state.chan_list[count])) {
+    while (count < HAMLIB_CHANLSTSIZ && !RIG_IS_CHAN_END(HAMLIB_STATE(rig)->chan_list[count])) {
         count++;
     }
     return count;
@@ -1114,7 +1342,7 @@ SHIM_API int shim_rig_get_memory_range(hamlib_shim_handle_t h, int index, shim_m
     count = shim_rig_get_memory_range_count(h);
     if (count < 0) return count;
     if (index >= count) return -RIG_EINVAL;
-    shim_copy_range(out, &rig->state.chan_list[index]);
+    shim_copy_range(out, &HAMLIB_STATE(rig)->chan_list[index]);
     return RIG_OK;
 }
 
@@ -1132,8 +1360,8 @@ SHIM_API int shim_rig_get_chan_all(hamlib_shim_handle_t h, int vfo, shim_channel
     int i, j, out_count = 0;
     if (!rig || !chans || max_count < 0) return -RIG_EINVAL;
 
-    for (i = 0; i < HAMLIB_CHANLSTSIZ && !RIG_IS_CHAN_END(rig->state.chan_list[i]); i++) {
-        const chan_t* range = &rig->state.chan_list[i];
+    for (i = 0; i < HAMLIB_CHANLSTSIZ && !RIG_IS_CHAN_END(HAMLIB_STATE(rig)->chan_list[i]); i++) {
+        const chan_t* range = &HAMLIB_STATE(rig)->chan_list[i];
         for (j = range->startc; j <= range->endc; j++) {
             channel_t chan;
             int ret;
@@ -1702,7 +1930,7 @@ SHIM_API int shim_rig_set_trn(hamlib_shim_handle_t h, int trn) {
 
 SHIM_API uint64_t shim_rig_get_mode_list(hamlib_shim_handle_t h) {
     RIG* rig = (RIG*)h;
-    return (uint64_t)(rig->state.mode_list);
+    return (uint64_t)(HAMLIB_STATE(rig)->mode_list);
 }
 
 SHIM_API uint64_t shim_rig_get_caps_has_get_level(hamlib_shim_handle_t h) {

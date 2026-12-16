@@ -180,76 +180,53 @@ async function setupHamlib() {
     return;
   }
 
-  if (process.platform === 'win32') {
-    // Windows: Verify HAMLIB_ROOT is set (needed by build-shim.js)
-    logger.startSpinner('Checking for Hamlib installation...');
+  if (process.platform === 'win32' && process.env.HAMLIB_ROOT && exists(process.env.HAMLIB_ROOT)) {
+    // An existing Hamlib install (e.g. an official hamlib-w64 zip). It is not
+    // the commit pinned in hamlib-source.json, so only for local experiments.
+    logger.warning(`Using Hamlib from HAMLIB_ROOT (${process.env.HAMLIB_ROOT}), not the pinned source`);
+    return;
+  }
 
-    if (process.env.HAMLIB_ROOT && exists(process.env.HAMLIB_ROOT)) {
-      logger.succeedSpinner(`Using Hamlib: ${process.env.HAMLIB_ROOT}`);
-      return;
+  // All platforms: build the commit pinned in hamlib-source.json
+  // (Windows runs the build in MSYS2's MINGW64 shell)
+  logger.startSpinner('Building Hamlib from source...');
+
+  try {
+    const cwd = process.cwd();
+    const hamlibPrefix = path.join(cwd, 'hamlib-build');
+
+    const buildCmd = `node "${path.join(__dirname, 'build-hamlib.js')}" "--prefix=${hamlibPrefix}"`;
+    const buildArgs = args.minimal ? ' --minimal' : '';
+
+    exec(buildCmd + buildArgs);
+
+    logger.succeedSpinner('Hamlib built successfully');
+
+    // Set environment variables for subsequent steps
+    process.env.HAMLIB_PREFIX = hamlibPrefix;
+
+    if (process.platform === 'linux') {
+      const libPath = path.join(hamlibPrefix, 'lib');
+      process.env.LD_LIBRARY_PATH = process.env.LD_LIBRARY_PATH
+        ? `${libPath}:${process.env.LD_LIBRARY_PATH}`
+        : libPath;
+      process.env.PKG_CONFIG_PATH = process.env.PKG_CONFIG_PATH
+        ? `${libPath}/pkgconfig:${process.env.PKG_CONFIG_PATH}`
+        : `${libPath}/pkgconfig`;
+    } else if (process.platform === 'darwin') {
+      const libPath = path.join(hamlibPrefix, 'lib');
+      process.env.DYLD_LIBRARY_PATH = process.env.DYLD_LIBRARY_PATH
+        ? `${libPath}:${process.env.DYLD_LIBRARY_PATH}`
+        : libPath;
+      process.env.PKG_CONFIG_PATH = process.env.PKG_CONFIG_PATH
+        ? `${libPath}/pkgconfig:${process.env.PKG_CONFIG_PATH}`
+        : `${libPath}/pkgconfig`;
     }
 
-    // Auto-detect MSYS2 MinGW hamlib package
-    const msys2Prefixes = [
-      process.env.MINGW_PREFIX,
-      'C:/msys64/mingw64', 'D:/msys64/mingw64',
-      'C:/msys64/ucrt64', 'D:/msys64/ucrt64',
-    ].filter(Boolean);
-
-    for (const prefix of msys2Prefixes) {
-      if (exists(path.join(prefix, 'include', 'hamlib', 'rig.h'))) {
-        process.env.HAMLIB_ROOT = prefix;
-        logger.succeedSpinner(`Using MSYS2 Hamlib: ${prefix}`);
-        return;
-      }
-    }
-
-    logger.failSpinner('Hamlib not found');
-    logger.warning('Please set HAMLIB_ROOT environment variable or install hamlib via MSYS2 pacman');
-    logger.info('Option 1: Download from https://github.com/Hamlib/Hamlib/releases and set HAMLIB_ROOT');
-    logger.info('Option 2: pacman -S mingw-w64-x86_64-hamlib (in MSYS2 MinGW64 shell)');
-    throw new Error('HAMLIB_ROOT not set and MSYS2 hamlib not found');
-  } else {
-    // Linux/macOS: Build from source
-    logger.startSpinner('Building Hamlib from source...');
-
-    try {
-      const cwd = process.cwd();
-      const hamlibPrefix = path.join(cwd, 'hamlib-build');
-
-      const buildCmd = `node ${path.join(__dirname, 'build-hamlib.js')} --prefix=${hamlibPrefix}`;
-      const buildArgs = args.minimal ? ' --minimal' : '';
-
-      exec(buildCmd + buildArgs);
-
-      logger.succeedSpinner('Hamlib built successfully');
-
-      // Set environment variables for subsequent steps
-      process.env.HAMLIB_PREFIX = hamlibPrefix;
-
-      if (process.platform === 'linux') {
-        const libPath = path.join(hamlibPrefix, 'lib');
-        process.env.LD_LIBRARY_PATH = process.env.LD_LIBRARY_PATH
-          ? `${libPath}:${process.env.LD_LIBRARY_PATH}`
-          : libPath;
-        process.env.PKG_CONFIG_PATH = process.env.PKG_CONFIG_PATH
-          ? `${libPath}/pkgconfig:${process.env.PKG_CONFIG_PATH}`
-          : `${libPath}/pkgconfig`;
-      } else if (process.platform === 'darwin') {
-        const libPath = path.join(hamlibPrefix, 'lib');
-        process.env.DYLD_LIBRARY_PATH = process.env.DYLD_LIBRARY_PATH
-          ? `${libPath}:${process.env.DYLD_LIBRARY_PATH}`
-          : libPath;
-        process.env.PKG_CONFIG_PATH = process.env.PKG_CONFIG_PATH
-          ? `${libPath}/pkgconfig:${process.env.PKG_CONFIG_PATH}`
-          : `${libPath}/pkgconfig`;
-      }
-
-      logger.debug(`Set HAMLIB_PREFIX=${hamlibPrefix}`);
-    } catch (e) {
-      logger.failSpinner('Hamlib build failed');
-      throw e;
-    }
+    logger.debug(`Set HAMLIB_PREFIX=${hamlibPrefix}`);
+  } catch (e) {
+    logger.failSpinner('Hamlib build failed');
+    throw e;
   }
 }
 

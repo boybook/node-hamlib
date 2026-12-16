@@ -49,6 +49,7 @@
     "spectrum.mjs",
     "spectrum.d.ts",
     "binding.gyp",
+    "hamlib-source.json",
     "COPYING",
     "README.md"
   ],
@@ -70,9 +71,6 @@
     "prebuild": "prebuildify --napi --strip",
     "prepare": "",
     "bundle": "node scripts/bundle-deps.js",
-    "bundle:macos": "bash scripts/bundle-macos.sh",
-    "bundle:linux": "bash scripts/bundle-linux.sh",
-    "bundle:windows": "node scripts/bundle-windows.js",
     "verify": "node scripts/verify.js",
     "verify:all": "node scripts/verify.js --all"
   },

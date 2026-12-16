@@ -45,6 +45,10 @@ function getTargetDir(platform = process.platform, arch = process.arch) {
 
 /**
  * Windows bundling
+ *
+ * Copies every non-system DLL that node.napi.node needs, directly or through
+ * another DLL (hamlib_shim.dll, libhamlib-<N>.dll, libusb-1.0.dll, MinGW
+ * runtime DLLs), into the prebuild directory. Fails if any stays unresolved.
  */
 class WindowsBundler {
   constructor(targetDir, nodeBin) {
@@ -52,194 +56,145 @@ class WindowsBundler {
     this.nodeBin = nodeBin;
   }
 
-  findHamlibDll() {
-    const envRoot = process.env.HAMLIB_ROOT || '';
-    const candidates = [];
+  /**
+   * Directories to take bundled DLLs from, most specific first. MinGW's own
+   * bin/ comes last so a library built for this package (e.g. libusb from
+   * build-libusb.sh) wins over a same-named copy installed there.
+   */
+  searchDirs() {
+    const root = path.join(__dirname, '..');
+    const dirs = [
+      path.join(root, 'shim-build'),
+      process.env.HAMLIB_PREFIX && path.join(process.env.HAMLIB_PREFIX, 'bin'),
+      path.join(root, 'hamlib-build', 'bin'),
+      process.env.HAMLIB_ROOT && path.join(process.env.HAMLIB_ROOT, 'bin'),
+    ];
 
-    if (envRoot) {
-      candidates.push(path.join(envRoot, 'bin'));
+    // <prefix>/lib/pkgconfig on PKG_CONFIG_PATH -> <prefix>/bin
+    const pkgConfigPath = process.env.PKG_CONFIG_PATH || '';
+    const entries = pkgConfigPath.includes(';') ? pkgConfigPath.split(';') : pkgConfigPath.split(':');
+    for (const entry of entries) {
+      if (!entry) continue;
+      // MSYS2 form /d/a/x -> D:/a/x
+      const win = entry.replace(/^\/([a-zA-Z])\//, (_, drive) => `${drive.toUpperCase()}:/`);
+      dirs.push(path.join(win, '..', '..', 'bin'));
     }
 
-    candidates.push(
-      'C:/hamlib/bin',
-      'C:/Program Files/Hamlib/bin',
-      'C:/Program Files (x86)/Hamlib/bin'
-    );
+    if (process.env.MINGW_CC) dirs.push(path.dirname(process.env.MINGW_CC));
+    if (process.env.MINGW_PREFIX) dirs.push(path.join(process.env.MINGW_PREFIX, 'bin'));
+    dirs.push('C:/msys64/mingw64/bin', 'D:/msys64/mingw64/bin');
 
-    for (const dir of candidates) {
-      try {
-        const files = fs.readdirSync(dir);
-        const dll = files.find(n => /(lib)?hamlib(-\d+)?\.dll$/i.test(n));
-        if (dll) {
-          const dllPath = path.join(dir, dll);
-          return { dllPath, binDir: dir };
-        }
-      } catch {
-        // Directory doesn't exist
-      }
-    }
-
-    return null;
+    return [...new Set(dirs.filter(d => d && exists(d)).map(d => path.resolve(d)))];
   }
 
-  getDependencies(dllPath) {
+  /**
+   * DLL names a PE file imports, lower-cased.
+   */
+  getDependencies(file) {
     try {
-      // Try dumpbin first (MSVC)
-      try {
-        execSync('where dumpbin', { stdio: 'ignore' });
-        const output = execSync(`dumpbin /dependents "${dllPath}"`, {
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'ignore']
-        });
-
-        const deps = [];
-        const lines = output.split('\n');
-        let inDepsSection = false;
-
-        for (const line of lines) {
-          if (line.includes('has the following dependencies')) {
-            inDepsSection = true;
-            continue;
-          }
-          if (!inDepsSection) continue;
-          if (line.includes('Summary')) break;
-
-          const match = line.match(/^\s+(\S+\.dll)\s*$/i);
-          if (match) {
-            deps.push(match[1].toLowerCase());
-          }
-        }
-
-        return deps;
-      } catch {
-        // dumpbin not available
-      }
-
-      // Fallback to objdump (MinGW)
-      const output = execSync(`objdump -p "${dllPath}"`, {
+      execSync('where dumpbin', { stdio: 'ignore' });
+      const output = execSync(`dumpbin /dependents "${file}"`, {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore']
       });
-
       const deps = [];
-      const lines = output.split('\n');
-
-      for (const line of lines) {
-        const match = line.match(/DLL Name:\s*(\S+\.dll)/i);
-        if (match) {
-          deps.push(match[1].toLowerCase());
+      let inDepsSection = false;
+      for (const line of output.split('\n')) {
+        if (line.includes('has the following dependencies')) {
+          inDepsSection = true;
+          continue;
         }
+        if (!inDepsSection) continue;
+        if (line.includes('Summary')) break;
+        const match = line.match(/^\s+(\S+\.(dll|exe))\s*$/i);
+        if (match) deps.push(match[1].toLowerCase());
       }
-
       return deps;
+    } catch {
+      // No dumpbin: fall back to MinGW objdump
+    }
+    const output = execSync(`objdump -p "${file}"`, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    });
+    const deps = [];
+    for (const line of output.split('\n')) {
+      const match = line.match(/DLL Name:\s*(\S+\.(dll|exe))/i);
+      if (match) deps.push(match[1].toLowerCase());
+    }
+    return deps;
+  }
+
+  strip(file) {
+    try {
+      execSync(`strip --strip-unneeded "${file}"`, { stdio: 'pipe' });
     } catch (e) {
-      logger.debug(`Failed to get dependencies: ${e.message}`);
-      return [];
+      logger.log(`Could not strip ${path.basename(file)}: ${e.message}`, 'warning');
     }
   }
 
-  isSystemDll(dllName) {
-    const systemPatterns = [
-      /^kernel32\.dll$/i,
-      /^kernelbase\.dll$/i,
-      /^user32\.dll$/i,
-      /^advapi32\.dll$/i,
-      /^ws2_32\.dll$/i,
-      /^msvcrt\.dll$/i,
-      /^msvcp\d+.*\.dll$/i,
-      /^vcruntime\d+\.dll$/i,
-      /^ucrtbase\.dll$/i,
-      /^api-ms-win-.*\.dll$/i,
-      /^ntdll\.dll$/i,
-      /^shell32\.dll$/i,
-      /^ole32\.dll$/i,
-      /^gdi32\.dll$/i,
-    ];
+  isSystemDll(name) {
+    const systemRoot = process.env.SystemRoot || 'C:/Windows';
+    return exists(path.join(systemRoot, 'System32', name));
+  }
 
-    return systemPatterns.some(pattern => pattern.test(dllName));
+  /**
+   * The on-disk path of a DLL in dir, matched case-insensitively, or null.
+   */
+  findIn(dir, name) {
+    try {
+      const file = fs.readdirSync(dir).find(f => f.toLowerCase() === name);
+      return file ? path.join(dir, file) : null;
+    } catch {
+      return null;
+    }
   }
 
   async bundle() {
-    // Find hamlib DLL
-    const hamlibInfo = this.findHamlibDll();
-    if (!hamlibInfo) {
-      throw new Error('Hamlib DLL not found in standard locations');
-    }
+    const dirs = this.searchDirs();
+    logger.debug(`DLL search directories:\n  ${dirs.join('\n  ')}`);
 
-    const { dllPath, binDir } = hamlibInfo;
-    logger.log(`Found Hamlib DLL: ${path.basename(dllPath)}`, 'success');
+    const queue = [this.nodeBin];
+    const seen = new Set();
+    const missing = [];
 
-    // Copy hamlib DLL
-    const hamlibDest = path.join(this.targetDir, path.basename(dllPath));
-    fs.copyFileSync(dllPath, hamlibDest);
-    logger.log(`Copied ${path.basename(dllPath)}`, 'success');
+    while (queue.length > 0) {
+      const file = queue.shift();
+      for (const dep of this.getDependencies(file)) {
+        if (seen.has(dep)) continue;
+        seen.add(dep);
+        // The host executable (node.exe, electron.exe, ...) is never bundled,
+        // even if a search directory happens to hold one.
+        if (dep.endsWith('.exe') || /^(api|ext)-ms-win-/i.test(dep)) continue;
 
-    // Copy hamlib_shim.dll (built by build-shim.js)
-    const shimPaths = [
-      path.join(__dirname, '..', 'shim-build', 'hamlib_shim.dll'),
-      path.join(__dirname, '..', 'build', 'Release', 'hamlib_shim.dll'),
-      path.join(__dirname, '..', 'build', 'hamlib_shim.dll')
-    ];
-    for (const shimPath of shimPaths) {
-      if (exists(shimPath)) {
-        fs.copyFileSync(shimPath, path.join(this.targetDir, 'hamlib_shim.dll'));
-        logger.log('Copied hamlib_shim.dll', 'success');
-        break;
-      }
-    }
+        const bundled = this.findIn(this.targetDir, dep);
+        if (bundled) {
+          queue.push(bundled);
+          continue;
+        }
 
-    // Get and copy dependencies
-    const deps = this.getDependencies(dllPath);
-    if (deps.length === 0) {
-      logger.log('No additional dependencies found', 'info');
-      return;
-    }
-
-    const toCopy = [];
-    for (const dep of deps) {
-      if (this.isSystemDll(dep)) continue;
-
-      const depPath = path.join(binDir, dep);
-      if (exists(depPath)) {
-        toCopy.push({ name: dep, path: depPath });
-      }
-    }
-
-    if (toCopy.length > 0) {
-      for (const { name, path: srcPath } of toCopy) {
-        const dest = path.join(this.targetDir, name);
-        try {
-          fs.copyFileSync(srcPath, dest);
-          logger.log(`Copied ${name}`, 'success');
-        } catch (e) {
-          logger.log(`Failed to copy ${name}: ${e.message}`, 'error');
+        let source = null;
+        for (const dir of dirs) {
+          source = this.findIn(dir, dep);
+          if (source) break;
+        }
+        if (source) {
+          const dest = path.join(this.targetDir, path.basename(source));
+          fs.copyFileSync(source, dest);
+          // Hamlib and the shim are built with debug info; drop it
+          if (/^(libhamlib-\d+|hamlib_shim)\.dll$/i.test(path.basename(dest))) this.strip(dest);
+          logger.log(`Copied ${path.basename(source)} (from ${path.dirname(source)})`, 'success');
+          queue.push(dest);
+        } else if (!this.isSystemDll(dep)) {
+          missing.push(`${dep} (needed by ${path.basename(file)})`);
         }
       }
     }
 
-    // Verify
-    this.verify();
-  }
-
-  verify() {
-    const nodeDeps = this.getDependencies(this.nodeBin);
-    let missing = 0;
-
-    for (const dep of nodeDeps) {
-      if (this.isSystemDll(dep)) continue;
-
-      const inDir = exists(path.join(this.targetDir, dep));
-      if (!inDir) {
-        logger.log(`Missing dependency: ${dep}`, 'warning');
-        missing++;
-      }
+    if (missing.length > 0) {
+      throw new Error(`Unresolved DLL dependencies:\n  ${missing.join('\n  ')}`);
     }
-
-    if (missing === 0) {
-      logger.log('All dependencies resolved', 'success');
-    } else {
-      logger.log(`${missing} dependencies missing`, 'warning');
-    }
+    logger.log('All DLL dependencies resolved', 'success');
   }
 }
 
@@ -302,14 +257,23 @@ class MacOSBundler {
 
     logger.startSpinner('Running dylibbundler...');
 
+    // dylibbundler asks on stdin for the directory of any library it cannot
+    // resolve, and asks again forever on EOF. Answer "quit" so it exits
+    // instead, and cap the run so a stuck codesign/install_name_tool fails
+    // the build rather than hanging CI.
     try {
       execSync(cmd, {
-        stdio: logger.verbose ? 'inherit' : 'pipe',
-        encoding: 'utf8'
+        input: 'quit\n',
+        stdio: ['pipe', logger.verbose ? 'inherit' : 'pipe', logger.verbose ? 'inherit' : 'pipe'],
+        encoding: 'utf8',
+        timeout: 10 * 60 * 1000,
+        killSignal: 'SIGKILL'
       });
       logger.succeedSpinner('dylibbundler completed');
     } catch (e) {
-      logger.failSpinner('dylibbundler failed');
+      logger.failSpinner(e.signal ? `dylibbundler killed (${e.signal}) after timeout` : 'dylibbundler failed');
+      if (e.stdout) console.error(e.stdout);
+      if (e.stderr) console.error(e.stderr);
       throw e;
     }
 
@@ -444,28 +408,19 @@ class LinuxBundler {
 
     logger.log(`Found libhamlib: ${path.basename(hamlibLib)}`, 'success');
 
-    // Copy all libhamlib.so* files (soname variants) from the same directory
-    const hamlibDir = path.dirname(hamlibLib);
+    // Ship only the file the loader asks for: the SONAME (libhamlib.so.<N>).
+    // libhamlib.so and libhamlib.so.<N>.<x>.<y> are the same library again.
+    const hamlibName = path.basename(hamlibLib);
+    for (const stale of fs.readdirSync(this.targetDir).filter(f => /^libhamlib\.so/.test(f) && f !== hamlibName)) {
+      fs.rmSync(path.join(this.targetDir, stale));
+    }
+    const hamlibDest = path.join(this.targetDir, hamlibName);
+    fs.copyFileSync(fs.realpathSync(hamlibLib), hamlibDest);
     try {
-      const allFiles = fs.readdirSync(hamlibDir);
-      const hamlibFiles = allFiles.filter(f => /^libhamlib\.so/.test(f));
-      for (const hf of hamlibFiles) {
-        const src = path.join(hamlibDir, hf);
-        const dest = path.join(this.targetDir, hf);
-        try {
-          // Resolve symlinks to copy actual file content
-          const realSrc = fs.realpathSync(src);
-          fs.copyFileSync(realSrc, dest);
-          logger.log(`Copied ${hf}`, 'success');
-        } catch (e) {
-          logger.log(`Failed to copy ${hf}: ${e.message}`, 'warning');
-        }
-      }
-    } catch {
-      // Fallback: just copy the found file
-      const hamlibDest = path.join(this.targetDir, path.basename(hamlibLib));
-      fs.copyFileSync(hamlibLib, hamlibDest);
-      logger.log(`Copied ${path.basename(hamlibLib)}`, 'success');
+      execSync(`strip --strip-unneeded "${hamlibDest}"`, { stdio: 'pipe' });
+      logger.log(`Copied ${hamlibName} (stripped)`, 'success');
+    } catch (e) {
+      logger.log(`Copied ${hamlibName} (strip failed: ${e.message})`, 'warning');
     }
 
     // Get dependencies
@@ -567,6 +522,13 @@ async function main() {
     }
 
     await bundler.bundle();
+
+    // Name the Hamlib source next to the binaries it was built from
+    const stamp = path.join(process.env.HAMLIB_PREFIX || path.join(__dirname, '..', 'hamlib-build'), 'hamlib-source.txt');
+    if (exists(stamp)) {
+      fs.copyFileSync(stamp, path.join(dir, 'hamlib-source.txt'));
+      logger.log('Copied hamlib-source.txt', 'success');
+    }
 
     logger.step('Complete', 3, 3);
 
