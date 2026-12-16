@@ -2819,6 +2819,8 @@ public:
             intype = SHIM_RIG_PTT_SERIAL_RTS;
         } else if (intype_ == "PARALLEL") {
             intype = SHIM_RIG_PTT_PARALLEL;
+        } else if (intype_ == "RIG_MICDATA") {
+            intype = SHIM_RIG_PTT_RIG_MICDATA;
         } else if (intype_ == "CM108") {
             intype = SHIM_RIG_PTT_CM108;
         } else if (intype_ == "GPIO") {
@@ -2881,6 +2883,9 @@ public:
                 break;
             case SHIM_RIG_PTT_PARALLEL:
                 intype_str_ = "PARALLEL";
+                break;
+            case SHIM_RIG_PTT_RIG_MICDATA:
+                intype_str_ = "RIG_MICDATA";
                 break;
             case SHIM_RIG_PTT_CM108:
                 intype_str_ = "CM108";

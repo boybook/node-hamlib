@@ -22,8 +22,7 @@ git push && git push --tags
 
 ## 前置条件
 
-在 GitHub repo settings > Secrets and variables > Actions 中添加：
-- `NPM_TOKEN`：npm access token（`npm token create` 生成）
+npm 发布使用 OIDC 可信发布（workflow 的 `id-token: write`），不需要 `NPM_TOKEN`。在 npm 包设置里把本仓库的 `build.yml` 配置为 Trusted Publisher。
 
 ## 预构建包结构
 
@@ -37,16 +36,20 @@ prebuilds/
 │   └── ...
 ├── darwin-arm64/
 │   ├── node.napi.node
-│   ├── libhamlib.4.dylib
+│   ├── libhamlib.5.dylib
+│   ├── libusb-1.0.0.dylib
 │   └── ...
 ├── darwin-x64/
 │   └── ...
 └── win32-x64/
     ├── node.napi.node
-    ├── hamlib_shim.dll
-    ├── libhamlib-4.dll
-    └── ...
+    ├── hamlib_shim.dll       (MinGW，纯 C 接口，隔开 MSVC 与 MinGW 的 ABI)
+    ├── libhamlib-5.dll
+    ├── libusb-1.0.dll
+    └── ...                   (MinGW 运行时 DLL，由 bundle-deps.js 按依赖闭包收集)
 ```
+
+每个平台目录里还有 `hamlib-source.txt`，记录所打包 Hamlib 的仓库和提交。
 
 运行时通过 `node-gyp-build` 自动加载对应平台的预构建二进制。
 
