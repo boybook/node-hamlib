@@ -9,6 +9,8 @@ on:
 
 jobs:
   build:
+    # A full Windows build is ~10 min; anything near this limit is stuck.
+    timeout-minutes: 60
     env:
       # Hamlib itself is pinned to one commit in hamlib-source.json; every
       # platform builds that commit from source.

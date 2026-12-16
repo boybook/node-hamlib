@@ -257,14 +257,23 @@ class MacOSBundler {
 
     logger.startSpinner('Running dylibbundler...');
 
+    // dylibbundler asks on stdin for the directory of any library it cannot
+    // resolve, and asks again forever on EOF. Answer "quit" so it exits
+    // instead, and cap the run so a stuck codesign/install_name_tool fails
+    // the build rather than hanging CI.
     try {
       execSync(cmd, {
-        stdio: logger.verbose ? 'inherit' : 'pipe',
-        encoding: 'utf8'
+        input: 'quit\n',
+        stdio: ['pipe', logger.verbose ? 'inherit' : 'pipe', logger.verbose ? 'inherit' : 'pipe'],
+        encoding: 'utf8',
+        timeout: 10 * 60 * 1000,
+        killSignal: 'SIGKILL'
       });
       logger.succeedSpinner('dylibbundler completed');
     } catch (e) {
-      logger.failSpinner('dylibbundler failed');
+      logger.failSpinner(e.signal ? `dylibbundler killed (${e.signal}) after timeout` : 'dylibbundler failed');
+      if (e.stdout) console.error(e.stdout);
+      if (e.stderr) console.error(e.stderr);
       throw e;
     }
 
