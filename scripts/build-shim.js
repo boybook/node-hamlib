@@ -41,9 +41,37 @@ function exec(cmd, options = {}) {
     return result;
   } catch (err) {
     console.error(`Command failed: ${cmd}`);
+    // A tool that cannot load its DLLs dies without printing anything; the
+    // exit code (e.g. 0xC0000135, DLL not found) is then the only clue.
+    if (typeof err.status === 'number') {
+      console.error(`Exit status: ${err.status} (0x${(err.status >>> 0).toString(16).toUpperCase()})`);
+    }
     if (err.stderr) console.error(err.stderr);
     throw err;
   }
+}
+
+/**
+ * Environment for running MinGW tools: their own bin directory goes first in
+ * PATH. gcc starts cc1/as/ld, which load libraries such as libwinpthread,
+ * zlib and libzstd through PATH; another MinGW earlier in PATH (Strawberry
+ * Perl, Git, ... on CI runners) makes them load incompatible copies and exit
+ * without a message.
+ */
+function mingwEnv(gcc) {
+  let gccPath = gcc;
+  if (!path.isAbsolute(gccPath)) {
+    try {
+      gccPath = execSync(`where ${gcc}`, { stdio: 'pipe', encoding: 'utf8' }).split(/\r?\n/)[0].trim();
+    } catch {
+      return process.env;
+    }
+  }
+  const binDir = path.dirname(gccPath);
+  const env = { ...process.env };
+  const pathKey = Object.keys(env).find(k => k.toUpperCase() === 'PATH') || 'PATH';
+  env[pathKey] = `${binDir}${path.delimiter}${env[pathKey] || ''}`;
+  return env;
 }
 
 function ensureDir(dir) {
@@ -279,7 +307,7 @@ function buildWindows() {
   ].join(' ');
 
   log(`Compiling: ${gccCmd}`);
-  exec(gccCmd);
+  exec(gccCmd, { env: mingwEnv(gcc) });
 
   if (!fs.existsSync(shimDll.replace(/\//g, '\\'))) {
     throw new Error('Failed to create hamlib_shim.dll');
@@ -287,7 +315,7 @@ function buildWindows() {
   log(`Created: ${shimDll}`);
 
   // Generate MSVC import library from the DLL
-  generateMsvcImportLib(shimDll, shimDef);
+  generateMsvcImportLib(shimDll, shimDef, gcc);
 
   // Copy shim DLL to build/Release dir if it exists (for local dev)
   const releaseDir = path.join(projectRoot, 'build', 'Release');
@@ -323,7 +351,7 @@ function findMsvcLibExe() {
   return null;
 }
 
-function generateMsvcImportLib(dllPath, defPath) {
+function generateMsvcImportLib(dllPath, defPath, gcc) {
   log('Generating MSVC import library...');
 
   const libPath = path.join(buildDir, 'hamlib_shim.lib').replace(/\\/g, '/');
@@ -354,7 +382,7 @@ function generateMsvcImportLib(dllPath, defPath) {
   // Fallback: use dlltool (from MinGW)
   try {
     const dlltoolCmd = `dlltool -d ${defPath} -l ${libPath} -D hamlib_shim.dll`;
-    exec(dlltoolCmd);
+    exec(dlltoolCmd, { env: mingwEnv(gcc) });
     log(`Created import lib via dlltool: ${libPath}`);
   } catch {
     log('WARNING: Could not generate import library. Linking may fail.');

@@ -128,7 +128,9 @@ jobs:
         MINGW_CC: D:\msys2\msys64\mingw64\bin\gcc.exe
         MSYS2_ROOT: D:\msys2\msys64
       run: |
-        $env:Path = "$env:Path;D:\msys2\msys64\mingw64\bin"
+        # MinGW first: other MinGW runtimes on the runner (Strawberry Perl, Git)
+        # would otherwise be loaded by gcc's cc1/as/ld.
+        $env:Path = "D:\msys2\msys64\mingw64\bin;$env:Path"
         npm run build:all -- --minimal --verbose
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
