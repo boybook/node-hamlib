@@ -532,7 +532,7 @@ type SerialConfigParam =
 /**
  * PTT (Push-to-Talk) types
  */
-type PttType = 'RIG' | 'DTR' | 'RTS' | 'PARALLEL' | 'CM108' | 'GPIO' | 'GPION' | 'NONE';
+type PttType = 'RIG' | 'DTR' | 'RTS' | 'PARALLEL' | 'RIG_MICDATA' | 'CM108' | 'GPIO' | 'GPION' | 'NONE';
 
 /**
  * DCD (Data Carrier Detect) types
@@ -1086,7 +1086,7 @@ declare class HamLib extends EventEmitter {
 
   /**
    * Set PTT (Push-to-Talk) type
-   * @param pttType PTT type ('RIG', 'DTR', 'RTS', 'PARALLEL', 'CM108', 'GPIO', 'GPION', 'NONE')
+   * @param pttType PTT type ('RIG', 'DTR', 'RTS', 'PARALLEL', 'RIG_MICDATA', 'CM108', 'GPIO', 'GPION', 'NONE')
    * @example
    * // Use DTR line for PTT
    * await hamlib.setPttType('DTR');

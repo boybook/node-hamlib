@@ -37,14 +37,15 @@ typedef void* hamlib_shim_handle_t;
 
 /* ===== Constants (mirror Hamlib values) ===== */
 
-/* Return codes */
+/* Return codes: Hamlib returns the negated rig_errcode_e value */
 #define SHIM_RIG_OK          0
 #define SHIM_RIG_EINVAL     -1
-#define SHIM_RIG_EIO        -2
-#define SHIM_RIG_ENIMPL     -3
-#define SHIM_RIG_ETIMEOUT   -4
-#define SHIM_RIG_ENAVAIL    -11
+#define SHIM_RIG_ENIMPL     -4
+#define SHIM_RIG_ETIMEOUT   -5
+#define SHIM_RIG_EIO        -6
 #define SHIM_RIG_EPROTO     -8
+#define SHIM_RIG_ERJCTED    -9
+#define SHIM_RIG_ENAVAIL    -11
 
 /* VFO constants */
 #define SHIM_RIG_VFO_NONE    0
@@ -78,12 +79,12 @@ typedef void* hamlib_shim_handle_t;
 #define SHIM_RIG_PORT_NETWORK  2
 
 /* Scan types */
-#define SHIM_RIG_SCAN_STOP   0
-#define SHIM_RIG_SCAN_MEM    1
-#define SHIM_RIG_SCAN_VFO    (1<<1)
-#define SHIM_RIG_SCAN_PROG   (1<<2)
-#define SHIM_RIG_SCAN_DELTA  (1<<3)
-#define SHIM_RIG_SCAN_PRIO   (1<<4)
+#define SHIM_RIG_SCAN_MEM    (1<<0)
+#define SHIM_RIG_SCAN_PRIO   (1<<2)
+#define SHIM_RIG_SCAN_PROG   (1<<3)
+#define SHIM_RIG_SCAN_DELTA  (1<<4)
+#define SHIM_RIG_SCAN_VFO    (1<<5)
+#define SHIM_RIG_SCAN_STOP   (1<<7)
 
 /* Parm constants (bit positions for setting_t / uint64_t) */
 #define SHIM_RIG_PARM_ANN        (1ULL << 0)
@@ -96,10 +97,10 @@ typedef void* hamlib_shim_handle_t;
 #define SHIM_RIG_PARM_SCREENSAVER (1ULL << 8)
 
 /* Transceive mode */
-#define SHIM_RIG_TRN_POLL    1
+#define SHIM_RIG_TRN_POLL    2
 
 /* Power status */
-#define SHIM_RIG_POWER_UNKNOWN -1
+#define SHIM_RIG_POWER_UNKNOWN (1 << 3)
 
 /* PTT types (for port config) */
 #define SHIM_RIG_PTT_NONE         0
@@ -107,9 +108,10 @@ typedef void* hamlib_shim_handle_t;
 #define SHIM_RIG_PTT_SERIAL_DTR   2
 #define SHIM_RIG_PTT_SERIAL_RTS   3
 #define SHIM_RIG_PTT_PARALLEL     4
-#define SHIM_RIG_PTT_CM108        8
-#define SHIM_RIG_PTT_GPIO         16
-#define SHIM_RIG_PTT_GPION        32
+#define SHIM_RIG_PTT_RIG_MICDATA  5
+#define SHIM_RIG_PTT_CM108        6
+#define SHIM_RIG_PTT_GPIO         7
+#define SHIM_RIG_PTT_GPION        8
 
 /* DCD types (for port config) */
 #define SHIM_RIG_DCD_NONE         0
@@ -118,9 +120,9 @@ typedef void* hamlib_shim_handle_t;
 #define SHIM_RIG_DCD_SERIAL_CTS   3
 #define SHIM_RIG_DCD_SERIAL_CAR   4
 #define SHIM_RIG_DCD_PARALLEL     5
-#define SHIM_RIG_DCD_CM108        8
-#define SHIM_RIG_DCD_GPIO         16
-#define SHIM_RIG_DCD_GPION        32
+#define SHIM_RIG_DCD_CM108        6
+#define SHIM_RIG_DCD_GPIO         7
+#define SHIM_RIG_DCD_GPION        8
 
 /* Serial parity */
 #define SHIM_RIG_PARITY_NONE   0
@@ -194,12 +196,13 @@ typedef void* hamlib_shim_handle_t;
 #define SHIM_ROT_STATUS_OVERLAP_RIGHT (1 << 16)
 
 /* Rig type mask and types */
-#define SHIM_RIG_TYPE_MASK  0x7F000000
+#define SHIM_RIG_TYPE_MASK  0x8FE
 
 /* Max path length */
 #define SHIM_HAMLIB_FILPATHLEN  512
 
-/* Max modes for iteration */
+/* Bit width of rmode_t, for iterating a mode mask and sizing small caps
+ * buffers. Not a mirror of HAMLIB_MAX_MODES (63). */
 #define SHIM_HAMLIB_MAX_MODES 64
 
 /* ===== Level constants (bit positions for setting_t / uint64_t) ===== */

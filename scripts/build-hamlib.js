@@ -1,356 +1,180 @@
 #!/usr/bin/env node
-
 /**
- * Hamlib build script
- * Builds the latest version of Hamlib from GitHub source
+ * Build Hamlib from source at the commit pinned in hamlib-source.json.
+ *
+ * Every platform builds the same commit:
+ *   Linux/macOS: scripts/build-hamlib.sh runs in the system shell
+ *   Windows:     scripts/build-hamlib.sh runs in MSYS2's MINGW64 shell
  *
  * Usage:
- *   node scripts/build-hamlib.js [options]
+ *   node scripts/build-hamlib.js [--prefix=<path>] [--minimal] [--force]
  *
  * Options:
-  *   --prefix=<path>   Custom installation path (default: ./hamlib-build for CI, /usr/local for manual)
- *   --minimal         Minimal build, reduces dependencies and build time
- *   --help            Show help information
+ *   --prefix=<path>   Install path (default: ./hamlib-build)
+ *   --minimal         Leave out language bindings, readline and XML
+ *   --force           Rebuild even if the prefix already holds this commit
+ *
+ * Environment:
+ *   HAMLIB_COMMIT      Build another commit (testing only)
+ *   HAMLIB_REPOSITORY  Fetch from another repository (testing only)
+ *   MSYS2_ROOT         MSYS2 install directory on Windows (default: C:/msys64 or D:/msys64)
  */
 
-const { execSync } = require('child_process');
+const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { createLogger } = require('./logger');
 
-const logger = createLogger('Building Hamlib');
+const projectRoot = path.join(__dirname, '..');
 
-function exec(command, options = {}) {
+/**
+ * The Hamlib source to build: hamlib-source.json, unless overridden.
+ */
+function readHamlibSource() {
+  const pinned = JSON.parse(fs.readFileSync(path.join(projectRoot, 'hamlib-source.json'), 'utf8'));
+  return {
+    ...pinned,
+    repository: process.env.HAMLIB_REPOSITORY || pinned.repository,
+    commit: process.env.HAMLIB_COMMIT || pinned.commit,
+    overridden: Boolean(process.env.HAMLIB_COMMIT || process.env.HAMLIB_REPOSITORY),
+  };
+}
+
+/**
+ * The commit recorded in a prefix by an earlier build, or null.
+ */
+function installedCommit(prefix) {
   try {
-    return execSync(command, {
-      stdio: options.silent ? 'pipe' : (logger.verbose ? 'inherit' : 'pipe'),
-      encoding: 'utf-8',
-      shell: true,
-      ...options
-    });
-  } catch (error) {
-    if (options.ignoreError) {
-      return null;
-    }
-    throw error;
+    const stamp = fs.readFileSync(path.join(prefix, 'hamlib-source.txt'), 'utf8');
+    const match = stamp.match(/^commit=(\S+)$/m);
+    return match ? match[1] : null;
+  } catch {
+    return null;
   }
 }
 
-// Parse command line arguments
-function parseArgs() {
-  const args = process.argv.slice(2);
-  const config = {
-    prefix: null,
-    minimal: false,
-    help: false,
-  };
+/**
+ * Hamlib's shared library in a prefix: lib/ on Unix, bin/ on Windows.
+ */
+function findInstalledLibrary(prefix) {
+  for (const dir of ['lib', 'bin']) {
+    let files;
+    try {
+      files = fs.readdirSync(path.join(prefix, dir));
+    } catch {
+      continue;
+    }
+    const lib = files.find(f => /^libhamlib(\.so\.\d+|\.\d+\.dylib|-\d+\.dll)$/.test(f));
+    if (lib) return path.join(prefix, dir, lib);
+  }
+  return null;
+}
 
-  for (const arg of args) {
+function findMsys2Bash() {
+  const roots = [process.env.MSYS2_ROOT, 'C:/msys64', 'D:/msys64'].filter(Boolean);
+  for (const root of roots) {
+    const bash = path.join(root, 'usr', 'bin', 'bash.exe');
+    if (fs.existsSync(bash)) return bash;
+  }
+  throw new Error('MSYS2 not found. Install MSYS2 or set MSYS2_ROOT.');
+}
+
+function parseArgs(argv, logger) {
+  const config = { prefix: path.join(projectRoot, 'hamlib-build'), minimal: false, force: false };
+  for (const arg of argv) {
     if (arg.startsWith('--prefix=')) {
-      config.prefix = arg.substring(9);
+      config.prefix = path.resolve(arg.substring('--prefix='.length));
     } else if (arg === '--minimal') {
       config.minimal = true;
+    } else if (arg === '--force') {
+      config.force = true;
     } else if (arg === '--help' || arg === '-h') {
       config.help = true;
     } else {
       logger.warning(`Unknown argument: ${arg}`);
     }
   }
-
   return config;
 }
 
-function showHelp() {
-  console.log(`
-Hamlib Build Script
-
-Usage:
-  node scripts/build-hamlib.js [options]
-
-Options:
-  --prefix=<path>   Custom installation path
-                    Default: ./hamlib-build
-
-  --minimal         Minimal build, disables unnecessary features
-                    Reduces dependencies and build time
-
-  --help, -h        Show this help information
-
-Examples:
-  # CI environment (auto-detected)
-  node scripts/build-hamlib.js --minimal
-
-  # Install to project-local directory (no sudo required)
-  node scripts/build-hamlib.js --prefix=$HOME/local/hamlib
-
-  # Install to system path (requires sudo)
-  node scripts/build-hamlib.js --prefix=/usr/local
-
-Notes:
-  - Linux/macOS: Requires autoconf, automake, libtool
-  - Windows: Script will skip, use official prebuilt packages
-  - Build time: ~5-10 minutes (depends on CPU and configuration)
-`);
-}
-
-// Detect platform
-function detectPlatform() {
-  const platform = os.platform();
-  if (platform === 'win32') {
-    return 'windows';
-  } else if (platform === 'darwin') {
-    return 'macos';
-  } else if (platform === 'linux') {
-    return 'linux';
-  } else {
-    return 'unknown';
-  }
-}
-
-// Detect CI environment
-function isCI() {
-  return !!(process.env.CI || process.env.GITHUB_ACTIONS);
-}
-
-// Check required build tools
-function checkBuildTools(platform) {
-  // macOS uses glibtoolize, Linux uses libtoolize
-  const libtoolCmd = platform === 'macos' ? 'glibtoolize' : 'libtoolize';
-  const requiredTools = ['git', 'autoconf', 'automake', libtoolCmd, 'make'];
-  const missingTools = [];
-
-  for (const tool of requiredTools) {
-    try {
-      exec(`${tool} --version 2>&1`, { silent: true, ignoreError: false });
-      logger.log(`Found ${tool}`, 'success');
-    } catch (error) {
-      missingTools.push(tool);
-    }
-  }
-
-  if (missingTools.length > 0) {
-    const installCmd = platform === 'macos'
-      ? 'brew install autoconf automake libtool'
-      : 'sudo apt-get install autoconf automake libtool pkg-config';
-    throw new Error(`Missing required tools: ${missingTools.join(', ')}\nInstall: ${installCmd}`);
-  }
-
-  logger.log('All required tools installed', 'success');
-}
-
-// Clone Hamlib repository
-function cloneHamlib(workDir) {
-  const hamlibDir = path.join(workDir, 'Hamlib');
-
-  if (fs.existsSync(hamlibDir)) {
-    logger.log('Hamlib directory exists, removing...', 'warning');
-    exec(`rm -rf "${hamlibDir}"`);
-  }
-
-  logger.startSpinner('Cloning Hamlib from GitHub...');
-  const hamlibVersion = '4.7.1';
-  exec(`git clone --depth 1 --branch ${hamlibVersion} https://github.com/Hamlib/Hamlib.git "${hamlibDir}"`);
-  logger.succeedSpinner(`Repository cloned (tag ${hamlibVersion})`);
-
-  return hamlibDir;
-}
-
-// Build Hamlib
-function buildHamlib(hamlibDir, prefix, minimal) {
-  process.chdir(hamlibDir);
-
-  // Run bootstrap
-  logger.startSpinner('Running ./bootstrap...');
-  exec('./bootstrap');
-  logger.succeedSpinner('Bootstrap complete');
-
-  // Configure build options
-  let configureOptions = [
-    `--prefix="${prefix}"`,
-    '--enable-shared=yes',
-    '--enable-static=no',
-  ];
-
-  if (minimal) {
-    logger.log('Using minimal build configuration', 'info');
-    configureOptions = configureOptions.concat([
-      '--disable-winradio',
-      '--without-cxx-binding',
-      '--without-perl-binding',
-      '--without-python-binding',
-      '--without-tcl-binding',
-      '--without-lua-binding',
-      '--without-readline',
-      '--without-xml-support',
-    ]);
-  }
-
-  const configureCmd = `./configure ${configureOptions.join(' ')}`;
-  logger.startSpinner('Configuring build...');
-  logger.debug(`Configure: ${configureCmd}`);
-  exec(configureCmd);
-  logger.succeedSpinner('Configuration complete');
-
-  // Compile
-  const cores = os.cpus().length;
-  logger.startSpinner(`Compiling with ${cores} CPU cores...`);
-  exec(`make -j${cores}`);
-  logger.succeedSpinner('Compilation complete');
-
-  // Install
-  const needsSudo = !fs.existsSync(prefix) && prefix.startsWith('/usr');
-  const installCmd = needsSudo ? 'sudo make install' : 'make install';
-
-  if (needsSudo) {
-    logger.log('System path requires sudo permission', 'warning');
-  }
-
-  logger.startSpinner('Installing Hamlib...');
-  exec(installCmd);
-  logger.succeedSpinner('Installation complete');
-}
-
-// Verify installation
-function verifyInstallation(prefix, platform) {
-  const includeDir = path.join(prefix, 'include', 'hamlib');
-  const libDir = path.join(prefix, 'lib');
-
-  // Check header files
-  if (fs.existsSync(includeDir)) {
-    const headers = fs.readdirSync(includeDir).filter(f => f.endsWith('.h'));
-    logger.log(`Found ${headers.length} header files in ${includeDir}`, 'success');
-  } else {
-    logger.log(`Header directory not found: ${includeDir}`, 'error');
-  }
-
-  // Check library files
-  if (fs.existsSync(libDir)) {
-    const libs = fs.readdirSync(libDir);
-
-    let foundLib = false;
-    if (platform === 'macos') {
-      const dylibFiles = libs.filter(f => f.includes('libhamlib') && f.endsWith('.dylib'));
-      if (dylibFiles.length > 0) {
-        dylibFiles.forEach(f => logger.debug(`  ${f}`));
-        foundLib = true;
-      }
-    } else if (platform === 'linux') {
-      const soFiles = libs.filter(f => f.includes('libhamlib') && f.includes('.so'));
-      if (soFiles.length > 0) {
-        soFiles.forEach(f => logger.debug(`  ${f}`));
-        foundLib = true;
-      }
-    }
-
-    if (foundLib) {
-      logger.log('Hamlib libraries installed', 'success');
-    } else {
-      logger.log('Hamlib library files not found', 'warning');
-    }
-  } else {
-    logger.log(`Library directory not found: ${libDir}`, 'error');
-  }
-
-  // Output environment variable setup instructions
-  logger.section('Environment Variables');
-  logger.info('Set the following environment variables when building node-hamlib:');
-  console.log(`  export HAMLIB_PREFIX="${prefix}"`);
-
-  if (platform === 'linux') {
-    console.log(`  export LD_LIBRARY_PATH="${libDir}:$LD_LIBRARY_PATH"`);
-  } else if (platform === 'macos') {
-    console.log(`  export DYLD_LIBRARY_PATH="${libDir}:$DYLD_LIBRARY_PATH"`);
-  }
-
-  console.log(`  export PKG_CONFIG_PATH="${path.join(libDir, 'pkgconfig')}:$PKG_CONFIG_PATH"`);
-  console.log();
-  console.log('Then run:');
-  console.log('  npm run rebuild');
-  console.log();
-}
-
-// Main function
-async function main() {
-  const startTime = Date.now();
-  const config = parseArgs();
-
+function main() {
+  const logger = createLogger('Building Hamlib');
+  const config = parseArgs(process.argv.slice(2), logger);
   if (config.help) {
-    showHelp();
-    process.exit(0);
+    console.log(fs.readFileSync(__filename, 'utf8').split('*/')[0]);
+    return;
   }
 
+  const startTime = Date.now();
+  const source = readHamlibSource();
   logger.start();
+  logger.log(`Hamlib ${source.version} @ ${source.commit}`, 'info');
+  if (source.overridden) {
+    logger.warning('Building an overridden Hamlib source (HAMLIB_COMMIT / HAMLIB_REPOSITORY)');
+  }
+  logger.log(`Install path: ${config.prefix}`, 'info');
 
-  const platform = detectPlatform();
-  const ci = isCI();
-
-  logger.log(`Platform: ${platform}`, 'info');
-  logger.log(`CI environment: ${ci ? 'Yes' : 'No'}`, 'info');
-
-  // Skip Windows platform
-  if (platform === 'windows') {
-    logger.warning('Windows platform does not support source build');
-    logger.info('Use official prebuilt packages: https://github.com/Hamlib/Hamlib/releases');
-    process.exit(0);
+  const existing = installedCommit(config.prefix);
+  if (!config.force && existing && existing.startsWith(source.commit) && findInstalledLibrary(config.prefix)) {
+    logger.log(`Prefix already holds ${existing}, skipping build (--force to rebuild)`, 'success');
+    return;
   }
 
-  // Determine installation path
-  let prefix = config.prefix;
-  if (!prefix) {
-    if (ci) {
-      prefix = path.resolve(process.cwd(), 'hamlib-build');
-      logger.log(`CI environment, using local path: ${prefix}`, 'info');
-    } else {
-      prefix = path.resolve(process.cwd(), 'hamlib-build');
-      logger.log(`Default installation path: ${prefix}`, 'info');
-    }
+  const workDir = path.join(os.tmpdir(), `hamlib-src-${source.commit.slice(0, 12)}`);
+  fs.mkdirSync(workDir, { recursive: true });
+
+  const script = path.join(__dirname, 'build-hamlib.sh');
+  const scriptArgs = [source.repository, source.commit, config.prefix, workDir];
+  if (config.minimal) scriptArgs.push('--minimal');
+
+  let command;
+  let args;
+  const env = { ...process.env };
+  if (process.platform === 'win32') {
+    command = findMsys2Bash();
+    args = ['-l', script.replace(/\\/g, '/'), ...scriptArgs];
+    env.MSYSTEM = 'MINGW64';
+    env.CHERE_INVOKING = '1';
+    // Fetch with the git Windows itself uses (Git for Windows) rather than
+    // whatever MSYS2 has: build-hamlib.sh runs "$GIT".
+    const where = spawnSync('where', ['git'], { encoding: 'utf8' });
+    const windowsGit = where.status === 0 && where.stdout.split(/\r?\n/).find(Boolean);
+    if (windowsGit && !env.GIT) env.GIT = windowsGit.trim();
+    // The MSYS2 login shell resets PKG_CONFIG_PATH; hand ours over separately.
+    if (process.env.PKG_CONFIG_PATH) env.HAMLIB_PKG_CONFIG_PATH = process.env.PKG_CONFIG_PATH;
+  } else {
+    command = 'bash';
+    args = [script, ...scriptArgs];
   }
 
-  logger.log(`Installation path: ${prefix}`, 'success');
+  logger.log(`Running ${path.basename(script)}${process.platform === 'win32' ? ' in MSYS2 MINGW64' : ''}`, 'info');
+  const result = spawnSync(command, args, { stdio: 'inherit', env, cwd: projectRoot });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`${path.basename(script)} exited with status ${result.status}`);
+  }
 
+  const library = findInstalledLibrary(config.prefix);
+  if (!library) {
+    throw new Error(`No Hamlib shared library under ${config.prefix}`);
+  }
+  if (!fs.existsSync(path.join(config.prefix, 'include', 'hamlib', 'rig.h'))) {
+    throw new Error(`No Hamlib headers under ${config.prefix}`);
+  }
+  logger.log(`Installed ${path.basename(library)}`, 'success');
+
+  fs.rmSync(workDir, { recursive: true, force: true });
+  logger.success((Date.now() - startTime) / 1000);
+}
+
+module.exports = { readHamlibSource, installedCommit, findInstalledLibrary };
+
+if (require.main === module) {
   try {
-    // Check build tools
-    logger.step('Checking build tools', 1, 5);
-    checkBuildTools(platform);
-
-    // Create work directory
-    const workDir = path.join(os.tmpdir(), `hamlib-build-${Date.now()}`);
-    fs.mkdirSync(workDir, { recursive: true });
-    logger.debug(`Work directory: ${workDir}`);
-
-    // Clone repository
-    logger.step('Cloning Hamlib repository', 2, 5);
-    const hamlibDir = cloneHamlib(workDir);
-
-    // Build
-    logger.step('Building Hamlib', 3, 5);
-    buildHamlib(hamlibDir, prefix, config.minimal);
-
-    // Verify
-    logger.step('Verifying installation', 4, 5);
-    verifyInstallation(prefix, platform);
-
-    // Cleanup
-    logger.step('Cleaning up', 5, 5);
-    exec(`rm -rf "${workDir}"`, { ignoreError: true });
-    logger.log('Temporary files removed', 'success');
-
-    const duration = (Date.now() - startTime) / 1000;
-    logger.success(duration);
-
+    main();
   } catch (error) {
-    logger.error('Build failed', error.message, [
-      'Check that all build tools are installed',
-      'Ensure network connection for git clone',
-      'Verify installation path permissions'
-    ]);
+    console.error(`[build-hamlib] ERROR: ${error.message}`);
     process.exit(1);
   }
 }
-
-// Run main function
-main().catch(error => {
-  console.error('Unexpected error:', error.message);
-  process.exit(1);
-});

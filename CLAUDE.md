@@ -31,10 +31,17 @@ shim 层解决 Windows 上 MSVC addon 与 MinGW Hamlib DLL 的跨编译器 ABI �
 
 ### Hamlib 版本与特性探测
 
-- 目标版本：**Hamlib 4.7.1**（Linux/macOS 从源码编译锁定 tag，Windows 下载预编译）
+- 目标版本：**Hamlib 5.0.0~git（master 上的固定提交）**。官方 5.0 正式版发布前，直接跟踪 master 的指定提交
+- **唯一的版本锁定位置：`hamlib-source.json`**（仓库地址 + 完整 commit SHA）。5 个平台都从这个提交的源码编译：
+  - Linux/macOS：`scripts/build-hamlib.js` → `scripts/build-hamlib.sh`
+  - Windows：同一个脚本，在 MSYS2 MINGW64 shell 里运行（不再下载官方 hamlib-w64 zip，master 没有官方包）
+  - libusb：macOS 和 Windows 都由 `scripts/build-libusb.sh` 从固定版本源码编译（Linux 产物目前不带 libusb）
+  - 构建前缀 `hamlib-build/` 里的 `hamlib-source.txt` 记录已编译的提交；提交没变时 `build-hamlib.js` 跳过构建（CI 用它做缓存）。`--force` 强制重编；`HAMLIB_COMMIT` 环境变量可临时试别的提交
+- 升级 Hamlib：改 `hamlib-source.json` 的 `commit`，本机 `node scripts/build-hamlib.js --minimal --force` 后跑测试
+- v5 的结构体移到了堆上：访问端口和状态必须用 `HAMLIB_RIGPORT(rig)` / `HAMLIB_PTTPORT` / `HAMLIB_DCDPORT` / `HAMLIB_ROTPORT(rot)` / `HAMLIB_STATE(rig)`，不能写 `rig->state.xxx`（这些宏 4.7 也有）
 - `build-shim.js` 编译前扫描 `rig.h` 自动探测可用函数，传递 `-DSHIM_HAS_*` 编译标志
 - `hamlib_shim.c` 中使用 `#ifdef SHIM_HAS_*` 守卫，缺失的 API 返回 `-RIG_ENIMPL`
-- 版本锁定位置：`scripts/build-hamlib.js`（source tag）、`.github/workflows/build.yml`（`HAMLIB_VERSION`）
+- **常量镜像有编译期校验**：`hamlib_shim.h` 里镜像 Hamlib 的 `SHIM_*` 常量，在 `hamlib_shim.c` 开头用 `SHIM_MIRROR()`（`_Static_assert`）逐个和 Hamlib 头文件比对。新增镜像常量时必须同时加一行 `SHIM_MIRROR`；错误码在 shim 里是取负后的值（`SHIM_RIG_EIO == -RIG_EIO`）。曾经有十几个常量值写错（PTT/DCD 的 CM108/GPIO、扫描类型、错误码），就是因为没有校验
 
 ### Key Files
 
@@ -128,8 +135,7 @@ CI 运行两个测试，均不需要硬件：
 npm version patch && git push && git push --tags
 ```
 
-Tag push 触发 CI 自动：构建 5 平台 → 测试 → 验证 → npm publish → GitHub Release。
-需要 GitHub Secret: `NPM_TOKEN`。详见 `PUBLISHING.md`。
+Tag push 触发 CI 自动：构建 5 平台 → 测试 → 验证 → npm publish（OIDC 可信发布）→ GitHub Release（说明里注明 Hamlib 提交）。详见 `PUBLISHING.md`。
 
 ## Historical Lessons
 

@@ -41,9 +41,37 @@ function exec(cmd, options = {}) {
     return result;
   } catch (err) {
     console.error(`Command failed: ${cmd}`);
+    // A tool that cannot load its DLLs dies without printing anything; the
+    // exit code (e.g. 0xC0000135, DLL not found) is then the only clue.
+    if (typeof err.status === 'number') {
+      console.error(`Exit status: ${err.status} (0x${(err.status >>> 0).toString(16).toUpperCase()})`);
+    }
     if (err.stderr) console.error(err.stderr);
     throw err;
   }
+}
+
+/**
+ * Environment for running MinGW tools: their own bin directory goes first in
+ * PATH. gcc starts cc1/as/ld, which load libraries such as libwinpthread,
+ * zlib and libzstd through PATH; another MinGW earlier in PATH (Strawberry
+ * Perl, Git, ... on CI runners) makes them load incompatible copies and exit
+ * without a message.
+ */
+function mingwEnv(gcc) {
+  let gccPath = gcc;
+  if (!path.isAbsolute(gccPath)) {
+    try {
+      gccPath = execSync(`where ${gcc}`, { stdio: 'pipe', encoding: 'utf8' }).split(/\r?\n/)[0].trim();
+    } catch {
+      return process.env;
+    }
+  }
+  const binDir = path.dirname(gccPath);
+  const env = { ...process.env };
+  const pathKey = Object.keys(env).find(k => k.toUpperCase() === 'PATH') || 'PATH';
+  env[pathKey] = `${binDir}${path.delimiter}${env[pathKey] || ''}`;
+  return env;
 }
 
 function ensureDir(dir) {
@@ -112,19 +140,33 @@ function findHamlibInclude() {
   throw new Error('Cannot find Hamlib include directory. Set HAMLIB_PREFIX.');
 }
 
-function findHamlibLib() {
-  const localPrefix = path.join(projectRoot, 'hamlib-build');
-  if (fs.existsSync(path.join(localPrefix, 'lib', 'libhamlib.4.dylib')) ||
-      fs.existsSync(path.join(localPrefix, 'lib', 'libhamlib.so')) ||
-      fs.existsSync(path.join(localPrefix, 'lib', 'libhamlib.a'))) {
-    return path.join(localPrefix, 'lib');
+/**
+ * First file in dir whose name matches pattern, as a full path, or null.
+ */
+function findFile(dir, pattern) {
+  try {
+    const name = fs.readdirSync(dir).find(f => pattern.test(f));
+    return name ? path.join(dir, name) : null;
+  } catch {
+    return null;
   }
+}
+
+function findHamlibLib() {
+  // Local source build (scripts/build-hamlib.js): any libhamlib file in lib/,
+  // whatever its ABI number (libhamlib.so.5, libhamlib.5.dylib, libhamlib.dll.a)
+  const localLib = path.join(projectRoot, 'hamlib-build', 'lib');
+  try {
+    if (fs.readdirSync(localLib).some(f => f.startsWith('libhamlib'))) {
+      return localLib;
+    }
+  } catch { /* no local build */ }
 
   if (isWindows) {
     const hamlibRoot = process.env.HAMLIB_ROOT;
     if (hamlibRoot) {
       // Check bin dir (where DLLs usually are on Windows)
-      if (fs.existsSync(path.join(hamlibRoot, 'bin', 'libhamlib-4.dll'))) {
+      if (findFile(path.join(hamlibRoot, 'bin'), /^libhamlib-\d+\.dll$/)) {
         return path.join(hamlibRoot, 'bin');
       }
       if (fs.existsSync(path.join(hamlibRoot, 'lib'))) {
@@ -224,23 +266,22 @@ function buildWindows() {
   // Detect available Hamlib features
   const featureFlags = detectHamlibFeatures(includeDir);
 
-  // Determine link strategy: DLL (hamlib-w64 package) vs static (MSYS2 pacman)
+  // Link strategy, in order: MinGW import library (source build in
+  // hamlib-build/, or an MSYS2 hamlib package), the DLL itself (hamlib-w64
+  // release zip), then a static archive.
   const libDirFwd = libDir.replace(/\\/g, '/');
-  const hamlibDll = path.join(libDir, 'libhamlib-4.dll').replace(/\\/g, '/');
+  const binDir = path.join(libDir, '..', 'bin');
+  const importLib = path.join(libDir, 'libhamlib.dll.a');
+  const dll = findFile(libDir, /^libhamlib-\d+\.dll$/) || findFile(binDir, /^libhamlib-\d+\.dll$/);
   const hamlibStaticLib = path.join(libDir, 'libhamlib.a').replace(/\\/g, '/');
-  // Also check bin/ sibling (hamlib-w64 puts DLLs in bin/)
-  const hamlibDllInBin = path.join(libDir, '..', 'bin', 'libhamlib-4.dll').replace(/\\/g, '/');
 
   let linkArgs;
-  if (fs.existsSync(hamlibDll)) {
-    // DLL in lib dir
-    linkArgs = [`-L${libDirFwd}`, '-lhamlib-4'];
-    log('Linking against libhamlib-4.dll (from lib/)');
-  } else if (fs.existsSync(hamlibDllInBin)) {
-    // hamlib-w64 package: DLL in bin/, import lib in lib/
-    const binDir = path.join(libDir, '..', 'bin').replace(/\\/g, '/');
-    linkArgs = [`-L${binDir}`, `-L${libDirFwd}`, '-lhamlib-4'];
-    log('Linking against libhamlib-4.dll (from bin/)');
+  if (fs.existsSync(importLib)) {
+    linkArgs = [`-L${libDirFwd}`, '-lhamlib'];
+    log('Linking against libhamlib.dll.a (import library)');
+  } else if (dll) {
+    linkArgs = [dll.replace(/\\/g, '/')];
+    log(`Linking against ${path.basename(dll)}`);
   } else if (fs.existsSync(hamlibStaticLib)) {
     // MSYS2 pacman: static .a, need system libs
     linkArgs = [hamlibStaticLib, '-lws2_32', '-lwinmm', '-liphlpapi'];
@@ -248,14 +289,14 @@ function buildWindows() {
   } else {
     throw new Error(
       `Cannot find Hamlib library in ${libDir}. ` +
-      'Expected libhamlib-4.dll or libhamlib.a.'
+      'Expected libhamlib.dll.a, libhamlib-<N>.dll or libhamlib.a.'
     );
   }
 
   // Compile shim DLL with MinGW
   const gccCmd = [
     gcc,
-    '-shared', '-O2',
+    '-shared', '-O2', '-static-libgcc',
     '-DHAMLIB_SHIM_BUILD',
     ...featureFlags,
     `-I${includeDir.replace(/\\/g, '/')}`,
@@ -266,7 +307,7 @@ function buildWindows() {
   ].join(' ');
 
   log(`Compiling: ${gccCmd}`);
-  exec(gccCmd);
+  exec(gccCmd, { env: mingwEnv(gcc) });
 
   if (!fs.existsSync(shimDll.replace(/\//g, '\\'))) {
     throw new Error('Failed to create hamlib_shim.dll');
@@ -274,7 +315,7 @@ function buildWindows() {
   log(`Created: ${shimDll}`);
 
   // Generate MSVC import library from the DLL
-  generateMsvcImportLib(shimDll, shimDef);
+  generateMsvcImportLib(shimDll, shimDef, gcc);
 
   // Copy shim DLL to build/Release dir if it exists (for local dev)
   const releaseDir = path.join(projectRoot, 'build', 'Release');
@@ -310,7 +351,7 @@ function findMsvcLibExe() {
   return null;
 }
 
-function generateMsvcImportLib(dllPath, defPath) {
+function generateMsvcImportLib(dllPath, defPath, gcc) {
   log('Generating MSVC import library...');
 
   const libPath = path.join(buildDir, 'hamlib_shim.lib').replace(/\\/g, '/');
@@ -341,7 +382,7 @@ function generateMsvcImportLib(dllPath, defPath) {
   // Fallback: use dlltool (from MinGW)
   try {
     const dlltoolCmd = `dlltool -d ${defPath} -l ${libPath} -D hamlib_shim.dll`;
-    exec(dlltoolCmd);
+    exec(dlltoolCmd, { env: mingwEnv(gcc) });
     log(`Created import lib via dlltool: ${libPath}`);
   } catch {
     log('WARNING: Could not generate import library. Linking may fail.');
