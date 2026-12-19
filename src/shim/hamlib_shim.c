@@ -2334,7 +2334,7 @@ SHIM_API int shim_rig_get_rx_range(hamlib_shim_handle_t h, shim_freq_range_t* ou
     if (!rig || !out || max_count <= 0) return 0;
     int count = 0;
     for (int i = 0; i < HAMLIB_FRQRANGESIZ && count < max_count; i++) {
-        const freq_range_t *r = &rig->state.rx_range_list[i];
+        const freq_range_t *r = &HAMLIB_STATE(rig)->rx_range_list[i];
         if (r->startf == 0 && r->endf == 0) break;
         out[count].start_freq = (double)r->startf;
         out[count].end_freq = (double)r->endf;
@@ -2353,7 +2353,7 @@ SHIM_API int shim_rig_get_tx_range(hamlib_shim_handle_t h, shim_freq_range_t* ou
     if (!rig || !out || max_count <= 0) return 0;
     int count = 0;
     for (int i = 0; i < HAMLIB_FRQRANGESIZ && count < max_count; i++) {
-        const freq_range_t *r = &rig->state.tx_range_list[i];
+        const freq_range_t *r = &HAMLIB_STATE(rig)->tx_range_list[i];
         if (r->startf == 0 && r->endf == 0) break;
         out[count].start_freq = (double)r->startf;
         out[count].end_freq = (double)r->endf;
