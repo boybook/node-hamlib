@@ -1748,7 +1748,12 @@ declare class HamLib extends EventEmitter {
   getAvailableDcsCodes(): Promise<number[]>;
 
   /**
-   * Get supported frequency ranges for RX and TX
+   * Get the RX and TX frequency ranges currently in effect for this rig.
+   *
+   * These come from Hamlib's rig state, not the backend's static caps, so they
+   * reflect the selected region, the ranges a network rig (rigctld) reports,
+   * and any ranges the backend adjusts on open. Call it after `open()` to get
+   * the ranges of the connected rig.
    */
   getFrequencyRanges(): Promise<{ rx: FrequencyRange[]; tx: FrequencyRange[] }>;
 
